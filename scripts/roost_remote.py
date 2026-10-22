@@ -1331,6 +1331,11 @@ class ClaudeAgent:
                 argv.append("--remote-control=" + task["name"])
             if not given & {"--name", "-n"}:
                 argv.append("--name=" + task["name"])
+        # What you chose for the task when you made it, kept on resume. After
+        # the command's own flags, so it wins over a --model set there.
+        for option in ("model", "effort"):
+            if text(task.get(option)):
+                argv.append("--%s=%s" % (option, task[option]))
         session = task.get("agentSession") or task.get("claudeSession")
         if resume_conversation and session and self.has_conversation(task):
             return argv + ["--resume", session]
@@ -3143,6 +3148,11 @@ def make_task(store, request, create_id):
     # One of several tasks made from one prompt, which Emacs compares.
     if attempt:
         task["attempt"] = attempt
+    # Claude's; the other agents' adapters read neither.
+    for option in ("model", "effort"):
+        chosen = (text(request.get(option)) or "").strip()
+        if chosen:
+            task[option] = chosen
     issue = request.get("issue")
     if isinstance(issue, dict) and isinstance(issue.get("number"), int) and not isinstance(issue["number"], bool):
         task["issue"] = dict(number=issue["number"], title=text(issue.get("title")),

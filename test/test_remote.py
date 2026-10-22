@@ -4868,6 +4868,31 @@ class Lifecycle(unittest.TestCase):
         record = resumed(spoken)
         self.assertEqual((record["status"], record["agentSession"]), ("ready", first))
 
+    def test_claude_starts_and_resumes_with_the_model_and_effort_chosen(self):
+        store = roost.Store(str(self.state))
+        task = dict(id="1234567890abcdef", command=["claude", "--model", "sonnet"], prompt="Look",
+                    agentSession="recorded-session", runId="run")
+        for resume in (False, True):
+            argv = roost.ClaudeAgent().launch(store, task, resume)
+            self.assertFalse([arg for arg in argv if arg.startswith(("--model=", "--effort="))])
+            chosen = roost.ClaudeAgent().launch(store, dict(task, model="opus", effort="xhigh"), resume)
+            # After the command's own flags, which they win over, and with "=",
+            # so a value is never taken for an option.
+            self.assertGreater(chosen.index("--model=opus"), chosen.index("sonnet"))
+            self.assertIn("--effort=xhigh", chosen)
+            # Not a record from an older helper, nor one with an empty choice.
+            self.assertEqual(roost.ClaudeAgent().launch(store, dict(task, model="", effort=None), resume), argv)
+        self.assertEqual(chosen[-2:], ["--resume", "recorded-session"])
+        self.assertEqual(roost.ClaudeAgent().launch(store, dict(task, model="opus"), False)[-2:], ["--", "Look"])
+
+    def test_create_records_the_model_and_effort_chosen_and_nothing_else(self):
+        task = self.create(name="chosen", model=" opus ", effort="high")
+        self.assertEqual((task["model"], task["effort"]), ("opus", "high"))
+        self.assertEqual(roost.Store(str(self.state)).read(task["id"])["model"], "opus")
+        plain = self.create(name="plain", model="", effort="  ")
+        self.assertNotIn("model", plain)
+        self.assertNotIn("effort", plain)
+
     def test_adapter_launch_failure_marks_the_task_failed(self):
         task = self.create()
         self.request("stop", id=task["id"])

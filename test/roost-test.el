@@ -3256,6 +3256,62 @@ terminal's, on a pty.  Skips the test where it can't be made."
                (should (buffer-live-p (current-buffer)))))
          (when (get-buffer roost--compose-buffer) (kill-buffer roost--compose-buffer)))))))
 
+(ert-deftest roost-compose-chooses-claudes-model-and-effort ()
+  (roost-test--isolated
+   (let ((default-directory "/tmp/") created answers)
+     (save-window-excursion
+       (unwind-protect
+           (cl-letf (((symbol-function 'roost--create-task)
+                      (lambda (&rest args) (setq created args)))
+                     ((symbol-function 'completing-read)
+                      (lambda (&rest _) (pop answers)))
+                     ((symbol-function 'read-string)
+                      (lambda (&rest _) (pop answers))))
+             (roost--compose)
+             (with-current-buffer roost--compose-buffer
+               (setq roost--compose-fields (plist-put roost--compose-fields :directory "/ssh:dev:/repo/"))
+               (goto-char (point-max))
+               (insert "Speed up the importer")
+               (roost--compose-render)
+               ;; Claude's own to begin with.
+               (should (string-match-p "Model    default  C-c C-o · Claude's own" (buffer-string)))
+               (should (string-match-p "Effort   default  C-c C-e · Claude's own" (buffer-string)))
+               (setq answers '("opus" "xhigh"))
+               (roost-compose-set-model)
+               (roost-compose-set-effort)
+               (should (string-match-p "Model    opus  C-c C-o\n" (buffer-string)))
+               (should (string-match-p "Effort   xhigh  C-c C-e\n" (buffer-string)))
+               ;; A model that is not an alias is written out.
+               (setq answers '("Other…" " claude-opus-5-5 "))
+               (roost-compose-set-model)
+               (should (equal (plist-get roost--compose-fields :model) "claude-opus-5-5"))
+               (setq answers '("opus"))
+               (roost-compose-set-model)
+               (roost-compose-submit)
+               (should (equal (alist-get 'model (nth 7 created)) "opus"))
+               (should (equal (alist-get 'effort (nth 7 created)) "xhigh"))
+               ;; Default clears them, and another agent has neither.
+               (setq roost--compose-submitting nil
+                     answers '("default"))
+               (roost-compose-set-effort)
+               (roost-compose-submit)
+               (should-not (assq 'effort (nth 7 created)))
+               (should (assq 'model (nth 7 created)))
+               (setq roost--compose-submitting nil
+                     roost--compose-fields (plist-put roost--compose-fields :agent "codex"))
+               (roost--compose-render)
+               (should-not (string-match-p "Model\\|Effort" (buffer-string)))
+               (should-error (roost-compose-set-model) :type 'user-error)
+               (should-error (roost-compose-set-effort) :type 'user-error)
+               (roost-compose-submit)
+               (should-not (assq 'model (nth 7 created)))
+               ;; Back to Claude, which they were kept for.
+               (setq roost--compose-submitting nil
+                     roost--compose-fields (plist-put roost--compose-fields :agent "claude"))
+               (roost--compose-render)
+               (should (string-match-p "Model    opus" (buffer-string)))))
+         (when (get-buffer roost--compose-buffer) (kill-buffer roost--compose-buffer)))))))
+
 (ert-deftest roost-compose-starts-from-the-region-or-org-entry ()
   (roost-test--isolated
    (let ((default-directory "/tmp/") (transient-mark-mode t))

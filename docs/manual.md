@@ -1086,6 +1086,17 @@ host, or at its home. With only one host known, it asks for the folder. The
 folder is reached with TRAMP's method for the host, such as tramp-rpc's when
 `tramp-default-method` is `"rpc"`, and typing a whole TRAMP path works too.
 
+With Claude as the agent, the draft also has a model (`C-c C-o`) and an effort
+(`C-c C-e`). Roost starts Claude with `--model` and `--effort` for them, again
+when you resume the task, after whatever `roost-agent-commands` gives, so they
+win over a `--model` there. Left at `default`, Claude uses its own. The model is
+an alias (`fable`, `opus`, `sonnet`, `haiku`) or any model name Claude takes
+(`Other…`); the effort is `low`, `medium`, `high`, `xhigh` or `max`. Roost does
+not check the choice: Claude warns of an effort it doesn't know and uses its
+default, and some models take fewer levels. Other agents' drafts have neither.
+`/model` and `/effort` in the terminal change them until you resume the task,
+which starts Claude with the draft's choice again.
+
 A task's integration branch is the one `m` merges it into, `u` updates it
 from, `P` opens its pull request against, and `↑`/`↓` count from. It is the
 branch the task starts from, and the draft says so next to the starting ref

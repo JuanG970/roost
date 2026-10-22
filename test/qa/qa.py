@@ -3350,6 +3350,50 @@ def forget_host(qa, repo):
         qa.emacs.eval("(progn (setq roost-hosts '(%s)) (roost-refresh) t)" % qa.hosts)
 
 
+@journey("Choose Claude's model and effort")
+def model_and_effort(qa, repo):
+    """The draft of a Claude task has a model and an effort to choose, and
+    the task keeps them; another agent's draft has neither."""
+    draft = lambda s: (qa.window(s, "roost-compose-mode") or {}).get("text", "")
+    before = {t["name"] for t in qa.screen()["tasks"]}
+    qa.keys("C-c r c")
+    qa.wait("the draft", lambda s: (qa.window(s, "roost-compose-mode") or {}).get("selected"))
+    qa.step("Claude's own to begin with", expect=[
+        ("the model", lambda s: re.search(r"Model +default", draft(s))),
+        ("the effort", lambda s: re.search(r"Effort +default", draft(s)))])
+    qa.keys("C-c C-o")
+    qa.wait("the question", lambda s: s["prompt"])
+    qa.type("opus\r")
+    qa.keys("C-c C-e")
+    qa.wait("the question", lambda s: s["prompt"])
+    qa.type("high\r")
+    qa.step("Chosen", expect=[
+        ("the model", lambda s: re.search(r"Model +opus", draft(s))),
+        ("the effort", lambda s: re.search(r"Effort +high", draft(s)))])
+    qa.keys("C-c C-a")
+    qa.wait("the question", lambda s: s["prompt"])
+    qa.type("codex\r")
+    qa.step("Another agent has neither", expect=[
+        ("the agent", lambda s: re.search(r"Agent +codex", draft(s))),
+        ("no model", lambda s: "Model" not in draft(s)),
+        ("no effort", lambda s: "Effort" not in draft(s))])
+    qa.keys("C-c C-a")
+    qa.wait("the question", lambda s: s["prompt"])
+    qa.type("claude\r")
+    qa.step("Back to Claude, which kept them", expect=[
+        ("the model", lambda s: re.search(r"Model +opus", draft(s))),
+        ("the effort", lambda s: re.search(r"Effort +high", draft(s)))])
+    qa.type("Ask for what I chose")
+    qa.keys("C-c C-c")
+    screen = qa.wait("the task", lambda s: {t["name"] for t in s["tasks"]} - before)
+    name = next(t["name"] for t in screen["tasks"] if t["name"] not in before)
+    qa.status(name, "ready", "idle")
+    chosen = qa.emacs.json(
+        "(json-encode (let ((task (seq-find (lambda (task) (equal (roost--field task 'name) %s)) (roost-tasks))))"
+        " (list (roost--field task 'model) (roost--field task 'effort))))" % lisp(name))
+    qa.step("The task has them", expect=[("recorded", lambda s: chosen == ["opus", "high"])])
+
+
 @journey("Rename a task")
 def rename(qa, repo):
     """R renames a task: in Roost, its tab and its agent's tmux window. Its
@@ -4516,7 +4560,7 @@ JOURNEYS = [sweep, answer, next_waiting, fold, resize, merge, review, notes, sin
             dashboard, panel_keys, collapse_sidebar, collapse_panel, stop_resume, retire, discard, teardown, send, attach, update, conflicts, restart,
             search, workload, question_left,
             walk_away,
-            frames, draft_frames, org, drafts, draft_fields, by_clicks, conversation, clicks, overlap, region, tabs,
+            frames, draft_frames, org, drafts, model_and_effort, draft_fields, by_clicks, conversation, clicks, overlap, region, tabs,
             own_workspace,
             forget, rename, fork, offer, left_pull_request, show, read_conversation, show_page, page_as_written, other_branch, switched_branch, merged, large, pull_request, merge_request, exits,
             include, slow_create,

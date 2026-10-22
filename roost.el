@@ -4115,7 +4115,8 @@ offer's ID, which its host drops once it makes that task.
 A fork also has :source-id and :source-agent, its task's, and
 :conversation, whether it goes on with that task's conversation.
 A draft that makes several attempts at its prompt has :attempts: how
-many, each by its agent, or the agents of those after the first.")
+many, each by its agent, or the agents of those after the first.
+:model and :effort are Claude's, nil for its own defaults.")
 
 (defvar-local roost--compose-body nil
   "Marker at the start of the prompt text.")
@@ -4169,6 +4170,8 @@ often you ask: it answers again with the task it made.")
   "C-c C-k" #'roost-compose-cancel
   "C-c C-p" #'roost-compose-set-project
   "C-c C-a" #'roost-compose-set-agent
+  "C-c C-o" #'roost-compose-set-model
+  "C-c C-e" #'roost-compose-set-effort
   "C-c C-b" #'roost-compose-set-base
   "C-c C-n" #'roost-compose-set-name
   "C-c C-t" #'roost-compose-set-issue
@@ -4644,6 +4647,13 @@ can; the text is the same either way."
                                 (when (cdr agents)
                                   (substitute-command-keys
                                    "each a task of its own; \\<roost-dashboard-mode-map>\\[roost-compare-attempts] on one compares them"))))
+        (when (equal (plist-get fields :agent) "claude")
+          (roost--compose-field "Model" (or (plist-get fields :model) "default")
+                                #'roost-compose-set-model
+                                (unless (plist-get fields :model) "Claude's own"))
+          (roost--compose-field "Effort" (or (plist-get fields :effort) "default")
+                                #'roost-compose-set-effort
+                                (unless (plist-get fields :effort) "Claude's own")))
         (roost--compose-field "Start" (cond ((plist-get fields :source)
                                             (format "%s of %s" base (plist-get fields :source)))
                                            ;; By its short name, as an offer's is given in full.
@@ -5002,6 +5012,54 @@ the task's own conversation goes on as before."
                                (plist-put :conversation t)
                                (plist-put :agent (plist-get fields :source-agent))))))
     (roost--compose-render)))
+
+(defconst roost--claude-models '("fable" "opus" "sonnet" "haiku")
+  "Claude's model aliases, each the latest of its kind.")
+
+(defconst roost--claude-efforts '("low" "medium" "high" "xhigh" "max")
+  "The effort levels `claude --effort' takes.")
+
+(defun roost--compose-claude-only ()
+  "Signal a `user-error' unless the draft's agent is Claude."
+  (unless (equal (plist-get roost--compose-fields :agent) "claude")
+    (user-error "Only Claude has a model and effort to choose; change the agent first (%s)"
+                (substitute-command-keys "\\[roost-compose-set-agent]"))))
+
+(defun roost--compose-choose-option (option prompt choices)
+  "Choose the draft's OPTION, :model or :effort, from CHOICES, with PROMPT.
+Default clears it, so Claude uses its own."
+  (roost--compose-claude-only)
+  (let* ((current (plist-get roost--compose-fields option))
+         (choice (roost--choose-from
+                  prompt
+                  (append '(("default" . default))
+                          (mapcar (lambda (choice) (cons choice choice)) choices)
+                          (when (eq option :model) '(("Other…" . other))))
+                  (or current "default"))))
+    (when (eq choice 'other)
+      (setq choice (string-trim (read-string "Model (an alias, or a full name such as claude-opus-5-5): "))))
+    (when choice
+      (setq roost--compose-fields
+            (plist-put roost--compose-fields option
+                       (unless (member choice '(default "")) choice)))
+      (roost--compose-render))))
+
+(defun roost-compose-set-model ()
+  "Choose the model Claude starts the draft's task with; default is its own."
+  (interactive)
+  (roost--compose-choose-option :model "Model: " roost--claude-models))
+
+(defun roost-compose-set-effort ()
+  "Choose the effort Claude starts the draft's task with; default is its own."
+  (interactive)
+  (roost--compose-choose-option :effort "Effort: " roost--claude-efforts))
+
+(defun roost--compose-claude-options (fields agent)
+  "The model and effort of draft FIELDS as request fields, for a task of AGENT's.
+Nothing for one that isn't Claude, or for what is left to its defaults."
+  (when (equal agent "claude")
+    (delq nil (list (when-let* ((model (plist-get fields :model))) (cons 'model model))
+                    (when-let* ((effort (plist-get fields :effort))) (cons 'effort effort))))))
 
 (defun roost--compose-integration (directory ref)
   "The branch a task in DIRECTORY started at REF merges into.
@@ -5382,7 +5440,8 @@ One of the others that fails says so, and the draft goes on."
                     ,@(when-let* ((issue (plist-get fields :issue)))
                         (list (cons 'issue issue)))
                     ,@(when-let* ((parent (plist-get fields :parent)))
-                        (list (cons 'parent (cadr parent))))))
+                        (list (cons 'parent (cadr parent))))
+                    ,@(roost--compose-claude-options fields agent)))
                  (setq sent t)))
              others)
             (roost--create-task
@@ -5427,7 +5486,8 @@ One of the others that fails says so, and the draft goes on."
                    (list (cons 'parent (cadr parent))))
                ,@(when-let* (((plist-get fields :parent))
                              (offer (plist-get fields :offer)))
-                   (list (cons 'offer offer)))))
+                   (list (cons 'offer offer)))
+               ,@(roost--compose-claude-options fields (plist-get fields :agent))))
             (when others
               (message "Roost: creating %s and %d more from its prompt…" name (length others))))
         ;; Nothing reached the host, as when you quit the question about
@@ -5475,7 +5535,7 @@ task's conversation."
     (widen)
     (list (roost--compose-prompt)
           (mapcar (lambda (field) (plist-get roost--compose-fields field))
-                  '(:directory :agent :base :name :issue :parent :attempts :source :conversation)))))
+                  '(:directory :agent :base :name :issue :parent :attempts :source :conversation :model :effort)))))
 
 (defun roost--compose-words (what)
   "A name for WHAT, as `roost--compose-what' gives it: 32 hex digits.

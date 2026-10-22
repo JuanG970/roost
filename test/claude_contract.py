@@ -211,6 +211,10 @@ def static_check():
            if not re.search(pattern, data)]
     report(not mcp, "Roost's MCP server's config" + (": missing %s; check ClaudeAgent.launch" % ", ".join(mcp)
                                                      if mcp else ""))
+    # The model and effort chosen for a task are passed as options.
+    gone = [name for name in ("--model", "--effort") if not re.search(re.escape(name.encode()) + rb" <", data)]
+    report(not gone, "--model and --effort are options" if not gone
+           else "%s gone; check ClaudeAgent.launch" % " and ".join(gone))
     # Transcripts are found by the path hooks report, else by Claude's folder naming.
     naming = re.search(rb'replace\(/\[\^a-zA-Z0-9\]/g,"-"\).{0,120}\.length<=', data, re.S)
     report(bool(naming), "transcript folders named as claude_project_folder expects" if naming
