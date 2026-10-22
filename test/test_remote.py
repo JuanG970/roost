@@ -7518,6 +7518,69 @@ class Lifecycle(unittest.TestCase):
         self.assertIn("Invalid branch name", reply["error"])
         self.assertEqual(self.git("worktree", "list", "--porcelain"), before)
 
+    def test_an_exact_branch_and_a_target_name_the_task_and_what_it_merges_into(self):
+        start = self.git("rev-parse", "main")
+        task = self.create(name="KEY-1 fix", branch="agent/feature/KEY-1-fix",
+                           target="feature/KEY-1-fix", base="main")
+        self.assertEqual(task["branch"], "agent/feature/KEY-1-fix")
+        self.assertEqual(task["integrationBranch"], "feature/KEY-1-fix")
+        self.assertEqual(self.git("rev-parse", "feature/KEY-1-fix"), start)
+        # Made at the start without following it.
+        self.assertEqual(roost.git(self.repo, "config", "--get", "branch.feature/KEY-1-fix.merge",
+                                   check=False).stdout.strip(), "")
+        self.assertEqual(self.git("symbolic-ref", "--short", "HEAD", cwd=task["worktree"]),
+                         "agent/feature/KEY-1-fix")
+        # A second task for the work has no branch to take.
+        before = self.git("worktree", "list", "--porcelain")
+        reply = self.request("create", directory=str(self.repo), name="again", socket=self.socket,
+                             branch="agent/feature/KEY-1-fix", target="feature/KEY-1-fix",
+                             base="main", command=[sys.executable, str(FAKE)])
+        self.assertIn("exists already", reply["error"])
+        self.assertEqual(self.git("worktree", "list", "--porcelain"), before)
+        # The target as it is, with its own commits, is where the next one starts.
+        self.git("checkout", "-q", "feature/KEY-1-fix")
+        (self.repo / "more").write_text("more\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "more")
+        self.git("checkout", "-q", "main")
+        later = self.create(name="later", branch="agent/feature/KEY-1-later",
+                            target="feature/KEY-1-fix", base="main")
+        self.assertEqual(later["baseCommit"], self.git("rev-parse", "feature/KEY-1-fix"))
+        self.assertEqual(later["integrationBranch"], "feature/KEY-1-fix")
+
+    def test_a_target_is_made_from_the_remote_branch_of_its_name_before_the_start(self):
+        remote = self.root / "remote.git"
+        self.git("init", "-q", "--bare", str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.git("checkout", "-q", "-b", "feature/KEY-2-y")
+        (self.repo / "y").write_text("y\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "y")
+        pushed = self.git("rev-parse", "HEAD")
+        self.git("push", "-q", "origin", "feature/KEY-2-y")
+        self.git("checkout", "-q", "main")
+        self.git("branch", "-q", "-D", "feature/KEY-2-y")
+        task = self.create(name="y", branch="agent/feature/KEY-2-y", target="feature/KEY-2-y",
+                           base="main")
+        self.assertEqual(task["baseCommit"], pushed)
+        self.assertEqual(self.git("config", "--get", "branch.feature/KEY-2-y.remote"), "origin")
+
+    def test_a_task_branch_and_target_are_checked_before_anything_is_made(self):
+        before = self.git("worktree", "list", "--porcelain")
+        for fields, message in (
+                (dict(branch="bad..name", target="feature/new", base="main"), "Invalid branch name"),
+                (dict(branch="agent/same", target="agent/same", base="main"), "both agent/same"),
+                (dict(branch="agent/x", target="bad..target", base="main"), "Invalid branch name"),
+                (dict(branch="agent/x", target="feature/new", base="nowhere"), "No branch, tag or commit")):
+            with self.subTest(fields=fields):
+                reply = self.request("create", directory=str(self.repo), name="bad", socket=self.socket,
+                                     command=[sys.executable, str(FAKE)], **fields)
+                self.assertFalse(reply["ok"], reply)
+                self.assertIn(message, reply["error"])
+        self.assertEqual(self.git("branch", "--format=%(refname:short)"), "main")
+        self.assertEqual(self.git("worktree", "list", "--porcelain"), before)
+        self.assertEqual(roost.Store(str(self.state)).all(), [])
+
     def test_null_and_legacy_empty_object_parameters(self):
         for empty in (None, {}):
             with self.subTest(empty=empty):

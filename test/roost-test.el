@@ -3371,6 +3371,121 @@ terminal's, on a pty.  Skips the test where it can't be made."
                (should (string-prefix-p "Make b return 3." (roost--compose-prompt)))))
          (when (get-buffer roost--compose-buffer) (kill-buffer roost--compose-buffer)))))))
 
+(ert-deftest roost-compose-fits-an-org-entry-to-what-roost-org-task-function-gives ()
+  (roost-test--isolated
+   (let ((default-directory "/tmp/") created
+         (roost-org-task-function
+          (lambda ()
+            (when-let* ((key (org-entry-get nil "ID")))
+              (list :directory "/ssh:dev:/repo/"
+                    :name (concat key " " (org-get-heading t t t t))
+                    :branch (concat "agent/feature/" key "-fix")
+                    :target (concat "feature/" key "-fix")
+                    :start "origin/develop"
+                    :agent "claude" :model "opus" :effort "high"
+                    :prompt (concat key " " (org-get-heading t t t t)
+                                    "\n\nPlan first, then wait for my approval.")))))
+         (entries (lambda (heading)
+                    (with-temp-buffer
+                      (org-mode)
+                      (insert "* Fix the parser\n:PROPERTIES:\n:ID: KEY-1\n:END:\nIt drops tabs.\n"
+                              "* Other\nNo ticket.\n")
+                      (goto-char (point-min))
+                      (search-forward heading)
+                      (roost--compose)))))
+     (save-window-excursion
+       (unwind-protect
+           (cl-letf (((symbol-function 'roost--create-task) (lambda (&rest args) (setq created args)))
+                     ((symbol-function 'roost--git-in) #'ignore)
+                     ((symbol-function 'completing-read) (lambda (&rest _) "")))
+             (funcall entries "tabs")
+             (with-current-buffer roost--compose-buffer
+               (should (equal (plist-get roost--compose-fields :directory) "/ssh:dev:/repo/"))
+               (should (equal (roost--compose-prompt)
+                              "KEY-1 Fix the parser\n\nPlan first, then wait for my approval."))
+               (should (string-match-p
+                        (concat "Start    feature/KEY-1-fix  C-c C-b · branch agent/feature/KEY-1-fix; "
+                                "merges into feature/KEY-1-fix; made from origin/develop if there is none$")
+                        (buffer-string)))
+               (roost-compose-submit)
+               (should (equal (nth 1 created) "KEY-1 Fix the parser"))
+               (should (equal (nth 2 created) "origin/develop"))
+               (should (equal (alist-get 'branch (nth 7 created)) "agent/feature/KEY-1-fix"))
+               (should (equal (alist-get 'target (nth 7 created)) "feature/KEY-1-fix"))
+               (should (equal (nth 4 created) "claude"))
+               (should (equal (alist-get 'model (nth 7 created)) "opus"))
+               (should (equal (alist-get 'effort (nth 7 created)) "high"))
+               ;; Choosing a start or a project by hand leaves the entry's branches.
+               (setq roost--compose-submitting nil)
+               (roost-compose-set-base)
+               (should-not (plist-get roost--compose-fields :target))
+               (should-not (string-match-p "ai/fet" (buffer-string)))
+               (roost-compose-submit)
+               (should-not (assq 'branch (nth 7 created)))
+               (should-not (assq 'target (nth 7 created))))
+             (kill-buffer roost--compose-buffer)
+             ;; An entry the function has nothing for starts as usual.
+             (funcall entries "No ticket")
+             (with-current-buffer roost--compose-buffer
+               (should-not (plist-get roost--compose-fields :target))
+               (should-not (plist-get roost--compose-fields :name))
+               (should (equal (roost--compose-prompt) "Other\n\nNo ticket.")))
+             (kill-buffer roost--compose-buffer)
+             ;; A draft already written is kept, and the function is not asked.
+             (let* ((asked 0)
+                    (roost-org-task-function (lambda () (cl-incf asked) nil)))
+               (funcall entries "tabs")
+               (with-current-buffer roost--compose-buffer
+                 (goto-char (point-max))
+                 (insert " plus"))
+               (funcall entries "tabs")
+               (should (= asked 1))
+               (with-current-buffer roost--compose-buffer
+                 (should (string-suffix-p " plus" (roost--compose-prompt)))))
+             (kill-buffer roost--compose-buffer)
+             ;; A function that fails, or names an agent Roost lacks, opens no draft.
+             (let ((roost-org-task-function (lambda () (user-error "Jira is down"))))
+               (should-error (funcall entries "tabs") :type 'user-error)
+               (should-not (get-buffer roost--compose-buffer)))
+             (let ((roost-org-task-function (lambda () (list :agent "gemini"))))
+               (should-error (funcall entries "tabs") :type 'user-error)
+               (should-not (get-buffer roost--compose-buffer))))
+         (when (get-buffer roost--compose-buffer) (kill-buffer roost--compose-buffer)))))))
+
+(ert-deftest roost-org-task-function-can-name-the-entry-that-records-the-task ()
+  (roost-test--isolated
+   (let ((default-directory "/tmp/") (notes (generate-new-buffer "notes.org"))
+         (roost-org-task-function
+          (lambda ()
+            ;; Point is on a child; the ticket's own heading holds the link.
+            (list :entry (save-excursion (org-back-to-heading t) (org-up-heading-safe) (point-marker))))))
+     (save-window-excursion
+       (unwind-protect
+           (cl-letf (((symbol-function 'roost--create-task)
+                      (lambda (_directory _name _base _prompt _agent success _failure &optional _extra)
+                        (funcall success (roost--cache-task
+                                          "dev" (roost-test--task "abcdefabcdef0001" "starting"))))))
+             (with-current-buffer notes
+               (org-mode)
+               (insert "* Ticket
+** description:
+It drops tabs.
+")
+               (goto-char (point-min))
+               (search-forward "tabs")
+               (roost--compose))
+             (with-current-buffer roost--compose-buffer
+               (setq roost--compose-fields (plist-put roost--compose-fields :directory "/ssh:dev:/repo/"))
+               (roost-compose-submit))
+             (with-current-buffer notes
+               (goto-char (point-min))
+               (should (equal (org-entry-get nil "ROOST_TASK") "abcdefabcdef0001"))
+               (search-forward "** description:")
+               (should-not (org-entry-get nil "ROOST_TASK"))))
+         (when (get-buffer roost--compose-buffer) (kill-buffer roost--compose-buffer))
+         (with-current-buffer notes (set-buffer-modified-p nil))
+         (kill-buffer notes))))))
+
 (ert-deftest roost-compose-starts-from-errors-files-urls-and-diagnostics ()
   (roost-test--isolated
    (let ((default-directory "/tmp/")

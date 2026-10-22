@@ -2712,6 +2712,40 @@ def integration_for(store, repo, directory, base, current):
 CREATE_ID = re.compile(r"[a-f0-9]{16,32}")
 
 
+def require_new_branch(repo, branch):
+    """Refuse BRANCH as the name of a branch to make: not a valid name, or
+    one that exists, as a task's branch does when its work is already under way."""
+    if git(repo, "check-ref-format", "--branch", branch, check=False).returncode:
+        raise RoostError("Invalid branch name %r" % branch)
+    if ref_exists(repo, branch):
+        raise RoostError("A branch named %s exists already; a task may be working on it" % branch)
+
+
+def ensure_target_branch(repo, target, start):
+    """Make the local branch TARGET, which a piece of work merges into, if
+    there is none: tracking the remote branch of its name (origin's first),
+    or else at START, a ref of REPO's, without tracking it."""
+    if ref_exists(repo, target):
+        return
+    if git(repo, "check-ref-format", "--branch", target, check=False).returncode:
+        raise RoostError("Invalid branch name %r" % target)
+    remotes = sorted(git(repo, "remote", check=False).stdout.split(), key=lambda remote: remote != "origin")
+    remote = next((remote for remote in remotes
+                   if git(repo, "show-ref", "--verify", "--quiet",
+                          "refs/remotes/%s/%s" % (remote, target), check=False).returncode == 0), None)
+    if remote:
+        made = git(repo, "branch", "--track", target, "%s/%s" % (remote, target), check=False)
+    else:
+        commit = git(repo, "rev-parse", "--verify", "--quiet", start + "^{commit}", check=False)
+        if commit.returncode:
+            raise RoostError("No branch, tag or commit named %r to make %s from" % (start, target))
+        made = git(repo, "-c", "branch.autoSetupMerge=false", "branch", target,
+                   commit.stdout.strip(), check=False)
+    # Another task for the same work may have made it at the same moment.
+    if made.returncode and not ref_exists(repo, target):
+        raise RoostError("Could not make the branch %s to merge into: %s" % (target, made.stderr.strip()))
+
+
 @contextlib.contextmanager
 def noting_creation(store, task):
     """Note TASK, which is being made, in a file of the state directory's
@@ -3069,6 +3103,19 @@ def make_task(store, request, create_id):
     # Independent tasks start at the primary checkout. HEAD only forks the
     # source worktree when explicitly requested, rather than accidentally.
     explicit_base = "HEAD" if source else text(request.get("base"))
+    # The caller may name the task's branch itself, such as one per ticket,
+    # and the branch it merges into, which the task starts at.
+    exact_branch = text(request.get("branch"))
+    target = text(request.get("target"))
+    if source and (exact_branch or target):
+        raise RoostError("A fork continues %s's work on a branch of its own" % source["name"])
+    if exact_branch:
+        require_new_branch(repo, exact_branch)
+        if exact_branch == target:
+            raise RoostError("The task's branch and the branch it merges into are both %s" % target)
+    if target:
+        ensure_target_branch(repo, target, explicit_base or "HEAD")
+        explicit_base = target
     base = explicit_base or current or "HEAD"
     # An offer starts at the branch its task merges into, which you may
     # not have pulled lately: then at its upstream, as it stands here.
@@ -3106,7 +3153,7 @@ def make_task(store, request, create_id):
                    else current)
     task_id = uuid.uuid4().hex[:16]
     prefix = text(request.get("branchPrefix")) or DEFAULT_BRANCH_PREFIX
-    branch = prefix + slug + "-" + task_id[:6]
+    branch = exact_branch or prefix + slug + "-" + task_id[:6]
     if git(repo, "check-ref-format", "--branch", branch, check=False).returncode:
         raise RoostError("Invalid branch name %r; check the branch prefix" % branch)
     repo_hash = hashlib.sha256(repo.encode()).hexdigest()[:10]

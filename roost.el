@@ -369,6 +369,24 @@ project = PROJ AND statusCategory != Done ORDER BY rank."
   :type '(choice (const :tag "No Jira work items" nil) string)
   :safe #'string-or-null-p)
 
+(defcustom roost-org-task-function nil
+  "Function that fits a task started from an Org entry to its project, or nil.
+It is called with point on the entry, and returns nil to start as usual,
+or a plist of any of:
+  :directory  the project's checkout, in place of where you are
+  :name       the task's name
+  :branch     the task's own branch, not one Roost names; it must not exist
+  :target     the branch the task starts at and merges into: the local one,
+              else the remote's of its name, else one made from :start
+  :start      a ref to make :target from when there is no such branch
+  :prompt     the prompt, in place of the entry's text
+  :agent      the agent, one of \"claude\", \"codex\", \"pi\" or \"opencode\"
+  :model, :effort  Claude's, as in the draft
+  :entry      a marker at the entry to record the task on, if not point's
+For a ticket in an Org file, it can name `feature/KEY-title' as the target
+and `agent/feature/KEY-title' as the branch."
+  :type '(choice (const nil) function))
+
 (defcustom roost-sidebar-width 30
   "Width in columns of the task sidebar; see `roost-sidebar-mode'.
 Drag its edge to change it for every task until Emacs exits."
@@ -4116,7 +4134,8 @@ A fork also has :source-id and :source-agent, its task's, and
 :conversation, whether it goes on with that task's conversation.
 A draft that makes several attempts at its prompt has :attempts: how
 many, each by its agent, or the agents of those after the first.
-:model and :effort are Claude's, nil for its own defaults.")
+:model and :effort are Claude's, nil for its own defaults.  :branch and
+:target come from `roost-org-task-function'.")
 
 (defvar-local roost--compose-body nil
   "Marker at the start of the prompt text.")
@@ -4448,6 +4467,38 @@ Planning lines and drawers are left out."
            (body (if (< start end) (string-trim (buffer-substring-no-properties start end)) "")))
       (if (string-empty-p body) title (concat title "\n\n" body)))))
 
+(defun roost--org-task (marker)
+  "What `roost-org-task-function' says of the Org entry at MARKER, or nil."
+  (when (and roost-org-task-function (buffer-live-p (marker-buffer marker)))
+    (let ((task (with-current-buffer (marker-buffer marker)
+                  (save-excursion
+                    (goto-char marker)
+                    (funcall roost-org-task-function)))))
+      (when-let* ((agent (plist-get task :agent))
+                  ((not (member agent roost--agents))))
+        (user-error "Roost has no agent %s; it has %s" agent (string-join roost--agents ", ")))
+      task)))
+
+(defun roost--compose-org-fields (fields task)
+  "Draft FIELDS with TASK, from `roost-org-task-function', put on them."
+  (let ((directory (if-let* ((given (plist-get task :directory)))
+                       (file-name-as-directory (expand-file-name given))
+                     (plist-get fields :directory)))
+        (target (plist-get task :target))
+        (start (plist-get task :start)))
+    (thread-first fields
+                  (plist-put :directory directory)
+                  (plist-put :name (or (plist-get task :name) (plist-get fields :name)))
+                  (plist-put :agent (or (plist-get task :agent) (plist-get fields :agent)))
+                  (plist-put :model (plist-get task :model))
+                  (plist-put :effort (plist-get task :effort))
+                  (plist-put :branch (plist-get task :branch))
+                  (plist-put :target target)
+                  (plist-put :base (or start (plist-get fields :base)))
+                  (plist-put :integration (cond (target)
+                                                (start (roost--compose-integration directory start))
+                                                (t (plist-get fields :integration)))))))
+
 (defun roost--compose (&optional fork seed directory)
   "Open the new task buffer.  FORK defaults to the current task's HEAD.
 SEED, as `roost--compose-seed' makes one, starts the prompt in place of
@@ -4472,7 +4523,12 @@ Given with no SEED, DIRECTORY moves a written draft there too, unless
                      buffer)))
          (fresh (not buffer))
          ;; Given with no text to add, as by a click on a project.
-         (chosen (and project (not given))))
+         (chosen (and project (not given)))
+         ;; Asked before the draft opens, so a failure leaves nothing half made,
+         ;; and only when the entry will start the prompt.
+         (org-task (and org
+                        (or fresh (with-current-buffer buffer (string-empty-p (roost--compose-prompt))))
+                        (roost--org-task org))))
     (setq buffer (or buffer (get-buffer-create roost--compose-buffer)))
     (with-current-buffer buffer
       (when fresh
@@ -4506,9 +4562,13 @@ Given with no SEED, DIRECTORY moves a written draft there too, unless
       (goto-char (point-max))
       (if (not (and seed (string-empty-p (roost--compose-prompt))))
           (when org (set-marker org nil))
-        (setq roost--compose-fields (plist-put roost--compose-fields :org org))
+        (setq roost--compose-fields
+              (plist-put (if org-task
+                             (roost--compose-org-fields roost--compose-fields org-task)
+                           roost--compose-fields)
+                         :org (or (plist-get org-task :entry) org)))
         (delete-region roost--compose-body (point-max))
-        (insert (car seed))
+        (insert (or (plist-get org-task :prompt) (car seed)))
         (goto-char (if (cdr seed) roost--compose-body (point-max)))
         (roost--compose-render)))
     ;; In the window you are in, as Magit does, rather than a split that
@@ -4654,22 +4714,27 @@ can; the text is the same either way."
           (roost--compose-field "Effort" (or (plist-get fields :effort) "default")
                                 #'roost-compose-set-effort
                                 (unless (plist-get fields :effort) "Claude's own")))
-        (roost--compose-field "Start" (cond ((plist-get fields :source)
+        (roost--compose-field "Start" (cond ((plist-get fields :target))
+                                           ((plist-get fields :source)
                                             (format "%s of %s" base (plist-get fields :source)))
                                            ;; By its short name, as an offer's is given in full.
                                            (base (string-remove-prefix "refs/heads/" base))
                                            (t current))
                               #'roost-compose-set-base
                               ;; Not "the project's current branch" twice over.
-                              (when (or base branch)
-                                (concat (when (plist-get fields :source)
+                              (when (or base branch (plist-get fields :target))
+                                (concat (when-let* ((own (plist-get fields :branch)))
+                                          (format "branch %s; " own))
+                                        (when (plist-get fields :source)
                                           (if (roost--compose-continues)
                                               "fork: includes its commits and uncommitted changes; "
                                             "fork: includes its commits; "))
-                                        (pcase (and base (plist-get fields :integration))
+                                        (pcase (and (or base (plist-get fields :target)) (plist-get fields :integration))
                                           ('nil (concat "merges into " current))
                                           ("" "no branch to merge into")
-                                          (into (concat "merges into " into))))))
+                                          (into (concat "merges into " into)))
+                                        (when (and base (plist-get fields :target))
+                                          (format "; made from %s if there is none" base)))))
         (when-let* ((source (plist-get fields :source)))
           (roost--compose-field "Context" (if (roost--compose-continues)
                                               (format "%s's conversation" source)
@@ -4963,6 +5028,8 @@ Moved elsewhere, a draft of an offer is a task of its own, under none."
           (thread-first roost--compose-fields
                         (plist-put :directory directory)
                         (plist-put :integration (and base (roost--compose-integration directory base)))
+                        (plist-put :branch nil)
+                        (plist-put :target nil)
                         (plist-put :source nil)))
     (unless (and here (equal (roost--project-place here) (roost--project-place directory)))
       (setq roost--compose-fields (plist-put (plist-put roost--compose-fields :parent nil) :offer nil)))))
@@ -5109,6 +5176,8 @@ A branch is also the one the task merges into."
                         (plist-put :base base)
                         (plist-put :integration (and base directory
                                                      (roost--compose-integration directory ref)))
+                        (plist-put :branch nil)
+                        (plist-put :target nil)
                         (plist-put :source nil)))
     (roost--compose-render)))
 
@@ -5441,6 +5510,9 @@ One of the others that fails says so, and the draft goes on."
                         (list (cons 'issue issue)))
                     ,@(when-let* ((parent (plist-get fields :parent)))
                         (list (cons 'parent (cadr parent))))
+                    ;; Its own branch is Roost's to name: the draft's is the first's.
+                    ,@(when-let* ((target (plist-get fields :target)))
+                        (list (cons 'target target)))
                     ,@(roost--compose-claude-options fields agent)))
                  (setq sent t)))
              others)
@@ -5487,6 +5559,10 @@ One of the others that fails says so, and the draft goes on."
                ,@(when-let* (((plist-get fields :parent))
                              (offer (plist-get fields :offer)))
                    (list (cons 'offer offer)))
+               ,@(when-let* ((branch (plist-get fields :branch)))
+                   (list (cons 'branch branch)))
+               ,@(when-let* ((target (plist-get fields :target)))
+                   (list (cons 'target target)))
                ,@(roost--compose-claude-options fields (plist-get fields :agent))))
             (when others
               (message "Roost: creating %s and %d more from its prompt…" name (length others))))
@@ -5535,7 +5611,8 @@ task's conversation."
     (widen)
     (list (roost--compose-prompt)
           (mapcar (lambda (field) (plist-get roost--compose-fields field))
-                  '(:directory :agent :base :name :issue :parent :attempts :source :conversation :model :effort)))))
+                  '(:directory :agent :base :name :issue :parent :attempts :source :conversation :model :effort
+                    :branch :target)))))
 
 (defun roost--compose-words (what)
   "A name for WHAT, as `roost--compose-what' gives it: 32 hex digits.
