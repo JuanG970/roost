@@ -10700,7 +10700,7 @@ counts.  In a text frame, as in batch, this is STRING's width in columns."
         (insert string)
         (apply #'max (mapcar (lambda (window)
                                (/ (float (car (buffer-text-pixel-size nil window t)))
-                                  (window-font-width window)))
+                                  (roost--font-width window)))
                              windows))))))
 
 (defun roost--fit-width (string columns)
@@ -12454,13 +12454,39 @@ has a margin for status lights, and one on a text frame doesn't."
   "Columns in the narrowest window showing the current task panel."
   (roost--narrowest-width 80))
 
+(defun roost--selecting-disturbs-p (window)
+  "Whether selecting WINDOW would disturb a minibuffer that is open.
+Selecting a window selects its frame, and selecting another frame and coming
+back makes Emacs fit the open minibuffer's window to what it shows once more,
+and move it with the selection (see `roost--frames-to-visit'), as measuring the
+windows of a panel in another frame did with each poll."
+  (and (not (eq (window-frame window) (selected-frame)))
+       (roost--minibuffer-open-p)))
+
+(defun roost--font-width (window)
+  "The width of a column of WINDOW, in pixels.
+`window-font-width' selects WINDOW; with a minibuffer open and WINDOW in
+another frame (see `roost--selecting-disturbs-p'), the frame's own is used."
+  (if (roost--selecting-disturbs-p window)
+      (frame-char-width (window-frame window))
+    (window-font-width window)))
+
 (defun roost--usable-width (window)
   "Columns WINDOW shows on a line without truncating or continuing it.
 Without fringes, as in a terminal, that is one less than its body width:
 the last column is kept for the truncation mark."
-  ;; `window-max-chars-per-line' selects WINDOW, which moves point in its
-  ;; buffer to the window's point; a drawing in progress must keep its own.
-  (save-excursion (window-max-chars-per-line window)))
+  (if (roost--selecting-disturbs-p window)
+      ;; What `window-max-chars-per-line' says, without selecting WINDOW.
+      (let ((fringes (window-fringes window)))
+        (if (and (display-graphic-p (window-frame window))
+                 overflow-newline-into-fringe
+                 (not (eq (car fringes) 0))
+                 (not (eq (nth 1 fringes) 0)))
+            (window-body-width window)
+          (1- (window-body-width window))))
+    ;; `window-max-chars-per-line' selects WINDOW, which moves point in its
+    ;; buffer to the window's point; a drawing in progress must keep its own.
+    (save-excursion (window-max-chars-per-line window))))
 
 (defun roost--task-info-resized (window)
   "Reflow the task panel after WINDOW is resized."
@@ -15829,13 +15855,47 @@ An offer listed under its task's line counts as one."
 ;; Defined with searching, below.
 (defvar roost--search-buffer)
 
+(defvar roost--frames-left-out nil
+  "Whether a minibuffer kept `roost--call-in-frames' from some frames.
+`roost--catch-up-frames' then visits them, once it is done.")
+
+(defun roost--minibuffer-open-p ()
+  "Whether a minibuffer is open, in any frame."
+  (and (active-minibuffer-window) t))
+
+(defun roost--frames-to-visit (frames selected minibuffer)
+  "The frames of FRAMES to select in turn, SELECTED being the selected one.
+All of them, but with an open MINIBUFFER, only SELECTED.  Selecting another
+frame and coming back makes Emacs fit the open minibuffer's window to what it
+shows once more, and move it with the selection, so a list of completions
+shrinks to its matches and every window of both frames is laid out again.
+Roost does it with each poll and each change of layout."
+  (if minibuffer (and (memq selected frames) (list selected)) frames))
+
+(defun roost--call-in-frames (function)
+  "Call FUNCTION with each frame but child frames selected in turn.
+While a minibuffer is open, only the selected frame is visited, and the others
+wait for it to be done (see `roost--frames-to-visit')."
+  (let* ((frames (seq-remove #'frame-parent (frame-list)))
+         (visit (roost--frames-to-visit frames (selected-frame) (roost--minibuffer-open-p))))
+    (dolist (frame visit)
+      (with-selected-frame frame (funcall function)))
+    (when (and (< (length visit) (length frames)) (not roost--frames-left-out))
+      (setq roost--frames-left-out t)
+      (add-hook 'minibuffer-exit-hook #'roost--catch-up-frames))))
+
+(defun roost--catch-up-frames ()
+  "Bring the frames a minibuffer kept Roost out of in step, soon.
+For `minibuffer-exit-hook'."
+  (remove-hook 'minibuffer-exit-hook #'roost--catch-up-frames)
+  (setq roost--frames-left-out nil)
+  (roost--layout-changed))
+
 (defun roost--redraw ()
   "Refresh an existing dashboard and task panels without changing focus."
   (roost--note-watched-agent)
   ;; Before the sidebar is drawn, so that it marks a task taken up.
-  (dolist (frame (frame-list))
-    (unless (frame-parent frame)
-      (with-selected-frame frame (roost--adopt-shown-task))))
+  (roost--call-in-frames #'roost--adopt-shown-task)
   ;; Mode lines are redrawn with their windows, so a terminal you are not
   ;; typing in would keep showing an old count.
   (let ((count (roost--mode-line-count t)))
@@ -17387,9 +17447,9 @@ buffer it shows, which changes as you work."
 
 (defun roost--sync-all-frames ()
   "Apply `roost--sync-side-windows' to every frame but child frames.
-They have no side windows, and each poll comes here."
-  (dolist (frame (seq-remove #'frame-parent (frame-list)))
-    (with-selected-frame frame (roost--sync-side-windows))))
+They have no side windows, and each poll comes here.  While a minibuffer is
+open, only to the selected one: see `roost--call-in-frames'."
+  (roost--call-in-frames #'roost--sync-side-windows))
 
 (defvar roost--layout-timer nil
   "Timer that brings the side windows in step after a layout change.")
@@ -17598,6 +17658,7 @@ Requests under way go too, as their replies would find no Roost to take them."
   (remove-hook 'tab-bar-tab-post-select-functions #'roost--sidebar-show-current)
   (advice-remove 'tab-bar-select-tab #'roost--sidebar-show-current)
   (remove-hook 'persp-switch-hook #'roost--sidebar-show-current)
+  (remove-hook 'minibuffer-exit-hook #'roost--catch-up-frames)
   (when (timerp roost--layout-timer) (cancel-timer roost--layout-timer))
   (when (timerp roost--opening-timer) (cancel-timer roost--opening-timer))
   (remove-hook 'magit-post-refresh-hook #'roost--magit-refreshed)

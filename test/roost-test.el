@@ -4884,13 +4884,99 @@ BODY gets the window and the last task's key."
       (should synced)
       (should-not roost--layout-timer))))
 
+(ert-deftest roost-frames-are-visited-in-turn-unless-a-minibuffer-is-open ()
+  ;; Selecting another frame and coming back, with a minibuffer open, makes
+  ;; Emacs fit its window to what it shows again, and move it with the
+  ;; selection: each poll re-flowed every window of every frame.
+  (should (equal (roost--frames-to-visit '(a b c) 'b nil) '(a b c)))
+  (should (equal (roost--frames-to-visit '(a b c) 'b t) '(b)))
+  ;; A selected frame this would not visit, such as a child frame, leaves none.
+  (should-not (roost--frames-to-visit '(a c) 'b t)))
+
+(ert-deftest roost-visits-only-the-selected-frame-while-a-minibuffer-is-open ()
+  (let ((roost--frames-left-out nil) (minibuffer-exit-hook nil) (open t)
+        (visited nil) (laid-out 0) (selected (selected-frame)))
+    (cl-letf (((symbol-function 'frame-list) (lambda () (list selected 'other)))
+              ((symbol-function 'frame-parent) (lambda (_frame) nil))
+              ((symbol-function 'roost--minibuffer-open-p) (lambda () open))
+              ((symbol-function 'roost--layout-changed) (lambda () (cl-incf laid-out))))
+      (unwind-protect
+          (progn
+            (roost--call-in-frames (lambda () (push (selected-frame) visited)))
+            (should (equal visited (list selected)))
+            ;; The other frame is caught up once the minibuffer is done, once.
+            (should roost--frames-left-out)
+            (roost--call-in-frames #'ignore)
+            (should (equal minibuffer-exit-hook '(roost--catch-up-frames)))
+            (should (= laid-out 0))
+            (setq open nil)
+            (roost--catch-up-frames)
+            (should-not roost--frames-left-out)
+            (should-not minibuffer-exit-hook)
+            (should (= laid-out 1))
+            ;; With none open, every frame is visited, and nothing is left out.
+            (setq visited nil)
+            (cl-letf (((symbol-function 'frame-list) (lambda () (list selected))))
+              (roost--call-in-frames (lambda () (push (selected-frame) visited))))
+            (should (equal visited (list selected)))
+            (should-not roost--frames-left-out))
+        (remove-hook 'minibuffer-exit-hook #'roost--catch-up-frames)))))
+
+(ert-deftest roost-syncs-side-windows-in-the-selected-frame-only-with-a-minibuffer-open ()
+  (let ((roost--frames-left-out nil) (minibuffer-exit-hook nil)
+        (synced nil) (selected (selected-frame)))
+    (cl-letf (((symbol-function 'frame-list) (lambda () (list 'other selected)))
+              ((symbol-function 'frame-parent) (lambda (_frame) nil))
+              ((symbol-function 'roost--minibuffer-open-p) (lambda () t))
+              ((symbol-function 'roost--sync-side-windows)
+               (lambda () (push (selected-frame) synced))))
+      (unwind-protect
+          (progn
+            (roost--sync-all-frames)
+            (should (equal synced (list selected))))
+        (remove-hook 'minibuffer-exit-hook #'roost--catch-up-frames)
+        (setq roost--frames-left-out nil)))))
+
+(ert-deftest roost-measures-a-window-of-another-frame-without-selecting-it-while-a-minibuffer-is-open ()
+  ;; `window-max-chars-per-line' and `window-font-width' select the window,
+  ;; and so its frame: each poll's redraw of a panel in another frame did,
+  ;; which has Emacs fit the open minibuffer to what it shows once more.
+  (let ((window (selected-window)) (open t) (frame 'other-frame))
+    (cl-letf (((symbol-function 'roost--minibuffer-open-p) (lambda () open))
+              ((symbol-function 'window-frame) (lambda (_window) frame))
+              ((symbol-function 'window-body-width) (lambda (&rest _) 40))
+              ((symbol-function 'window-fringes) (lambda (&rest _) '(8 8 0 nil)))
+              ((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+              ((symbol-function 'frame-char-width) (lambda (&rest _) 7))
+              ((symbol-function 'window-max-chars-per-line) (lambda (&rest _) 77))
+              ((symbol-function 'window-font-width) (lambda (&rest _) 9)))
+      (let ((overflow-newline-into-fringe t))
+        (should (roost--selecting-disturbs-p window))
+        ;; From the window's own numbers; window.el's rule for the last column.
+        (should (= (roost--usable-width window) 40))
+        (should (= (roost--font-width window) 7)))
+      (let ((overflow-newline-into-fringe nil))
+        (should (= (roost--usable-width window) 39)))
+      ;; With no minibuffer open, or in the selected frame, as before.
+      (setq open nil)
+      (should-not (roost--selecting-disturbs-p window))
+      (should (= (roost--usable-width window) 77))
+      (should (= (roost--font-width window) 9))
+      (setq open t frame (selected-frame))
+      (should-not (roost--selecting-disturbs-p window))
+      (should (= (roost--usable-width window) 77))
+      (should (= (roost--font-width window) 9)))))
+
 (ert-deftest roost-unloading-stops-following-the-layout ()
-  (let ((window-configuration-change-hook nil))
+  (let ((window-configuration-change-hook nil)
+        (minibuffer-exit-hook (list #'roost--catch-up-frames)))
     (roost--watch-layout)
     (should (memq #'roost--layout-changed (default-value 'window-configuration-change-hook)))
     (cl-letf (((symbol-function 'advice-remove) #'ignore))
       (roost-unload-function))
-    (should-not (default-value 'window-configuration-change-hook))))
+    (should-not (default-value 'window-configuration-change-hook))
+    ;; Nor does a minibuffer's end wait for frames Roost left out.
+    (should-not (memq #'roost--catch-up-frames minibuffer-exit-hook))))
 
 (ert-deftest roost-dashboard-leaves-the-sidebar-to-the-user ()
   (roost-test--isolated
