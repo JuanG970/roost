@@ -4530,7 +4530,7 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(seen.read_text(), "none")
         self.create(name="other", terminalImages="kitty")
         # The one you set yourself stands.
-        none = dict(ROOST_PI_TOOLS="", ROOST_PI_LIVE="")
+        none = dict(ROOST_PI_TOOLS="", ROOST_PI_INSTRUCTIONS="", ROOST_PI_LIVE="")
         self.assertEqual(roost.PiAgent().environment(store, dict(terminalImages="kitty"), dict()),
                          dict(none, PI_IMAGE_PROTOCOL="kitty"))
         self.assertEqual(roost.PiAgent().environment(
@@ -12155,7 +12155,8 @@ print(json.dumps(dict(data=data)))
         settings = json.loads(Path(argv[argv.index("--settings") + 1]).read_text())
         self.assertEqual(settings["permissions"],
                          {"allow": ["mcp__roost__propose_task", "mcp__roost__list_projects",
-                                    "mcp__roost__show_image", "mcp__roost__withdraw_offer"]})
+                                    "mcp__roost__show_image", "mcp__roost__withdraw_offer",
+                                    "mcp__roost__note_decision"]})
         # The prompt still comes last, after --.
         self.assertEqual(argv[-2:], ["--", "Look"])
 
@@ -12243,11 +12244,12 @@ print(json.dumps(dict(data=data)))
         # Its tools, as OpenCode names them, for the plugin to allow; a
         # page's only where the task may show one.
         self.assertEqual(env["ROOST_OPENCODE_TOOLS"],
-                         "roost_list_projects,roost_propose_task,roost_show_image,roost_withdraw_offer")
+                         "roost_list_projects,roost_note_decision,roost_propose_task,roost_show_image,"
+                         "roost_withdraw_offer")
         env = agent.environment(store, dict(task, mayOffer=True, mayShowPages=True), {})
         self.assertEqual(env["ROOST_OPENCODE_TOOLS"],
-                         "roost_list_projects,roost_propose_task,roost_show_image,roost_show_widget,"
-                         "roost_withdraw_offer")
+                         "roost_list_projects,roost_note_decision,roost_propose_task,roost_show_image,"
+                         "roost_show_widget,roost_withdraw_offer")
         # The launch itself names nothing of it.
         argv = agent.launch(store, dict(task, command=["opencode"], prompt="Look", mayOffer=True), False)
         self.assertEqual(argv, ["opencode", "--prompt=Look"])
@@ -12258,7 +12260,7 @@ print(json.dumps(dict(data=data)))
         # For Roost's extension to register; empty for a task that may not
         # offer, whatever its runner's environment came with.
         self.assertEqual(roost.PiAgent().environment(store, task, dict(ROOST_PI_TOOLS="[1]")),
-                         dict(ROOST_PI_TOOLS="", ROOST_PI_LIVE=""))
+                         dict(ROOST_PI_TOOLS="", ROOST_PI_INSTRUCTIONS="", ROOST_PI_LIVE=""))
         env = roost.PiAgent().environment(store, dict(task, mayOffer=True), {})
         self.assertEqual(json.loads(env["ROOST_PI_TOOLS"]), [str(SOURCE.resolve()), "mcp", str(store.root), task["id"]])
         # Its command line is as it was.
@@ -12496,6 +12498,64 @@ console.log(JSON.stringify(seen));
         # Nor with Pi's MCP client off for the run, which Pi would report as an error.
         self.assertEqual(registered("yes", json.dumps(arguments), "--no-mcp"), [])
 
+    @unittest.skipUnless(shutil.which("node"), "needs Node")
+    def test_pi_hears_what_roosts_server_says_of_its_tools(self):
+        # Pi puts a server's instructions nowhere its model reads for tools
+        # it gives it directly, so Roost's extension puts them in the
+        # system prompt, each run.
+        store = roost.Store(str(self.state))
+        roost.PiAgent().launch(store, dict(id="0" * 16, command=["pi"], prompt=None), False)
+        extension = next(store.root.glob("pi-observer-*.mjs"))
+        driver = Path(self.temp.name) / "prompt.mjs"
+        driver.write_text(
+            "const { default: observe } = await import(%s);\n"
+            "const handlers = {};\n"
+            "const pi = { on: (name, handler) => { handlers[name] = handler; } };\n"
+            "if (process.env.PI_HAS_MCP === 'yes') pi.registerMcpServer = () => {};\n"
+            "if (process.env.PI_HAS_MCP === 'off') pi.registerMcpServer = () => { throw new Error('no MCP'); };\n"
+            "observe(pi);\n"
+            "const start = handlers.before_agent_start;\n"
+            "if (!start) { console.log('null'); process.exit(0); }\n"
+            "const sections = { context: 'yours' };\n"
+            "const now = await start({ systemPrompt: 'Pi.', systemPromptOptions: { sections } });\n"
+            "const before = await start({ systemPrompt: 'Pi.' });\n"
+            "const again = await start({ systemPrompt: 'Pi.\\n\\n' + process.env.ROOST_PI_INSTRUCTIONS });\n"
+            "console.log(JSON.stringify({ now: now ?? null, sections, before, again: again ?? null }));\n"
+            % json.dumps(extension.as_uri()))
+        task = dict(id="0" * 16, mayOffer=True, agent="pi")
+        said = roost.PiAgent().environment(store, task, {})["ROOST_PI_INSTRUCTIONS"]
+        self.assertEqual(said, roost.mcp_instructions(task))
+        self.assertIn("note it with note_decision", said)
+        self.assertIn("offer it with propose_task", said)
+        self.assertNotIn("show_widget", said)
+        # What a conversation is told, and of pages where it may show them.
+        self.assertIn("show_widget", roost.mcp_instructions(dict(task, mayShowPages=True)))
+        self.assertIn("belongs to no project", roost.mcp_instructions(dict(task, conversation=True)))
+        # Nothing where the task may not offer, which has no tools to hear of.
+        self.assertEqual(roost.PiAgent().environment(store, dict(task, mayOffer=False), {})["ROOST_PI_INSTRUCTIONS"],
+                         "")
+
+        def heard(has, instructions=said, tools=json.dumps(roost.mcp_arguments(store, task))):
+            env = dict(os.environ, ROOST_PYTHON=sys.executable, ROOST_HELPER="/dev/null", PI_HAS_MCP=has,
+                       ROOST_PI_TOOLS=tools, ROOST_PI_INSTRUCTIONS=instructions)
+            done = subprocess.run(["node", str(driver)], env=env, check=True, timeout=30,
+                                  capture_output=True, text=True)
+            return json.loads(done.stdout.splitlines()[-1])
+
+        # A section of its own, beside Pi's and other extensions'.
+        got = heard("yes")
+        self.assertIsNone(got["now"])
+        self.assertEqual(got["sections"], dict(context="yours", roost=said))
+        # A Pi whose prompt has no sections: at its end, once.
+        self.assertEqual(got["before"], dict(systemPrompt="Pi.\n\n" + said))
+        self.assertIsNone(got["again"])
+        # Without Roost's tools, nothing: no task tools, no MCP client, or
+        # one that refuses the server.
+        self.assertIsNone(heard("yes", tools=""))
+        self.assertIsNone(heard("no"))
+        self.assertIsNone(heard("off"))
+        self.assertIsNone(heard("yes", instructions=""))
+
     def test_every_agent_may_offer_and_only_when_asked(self):
         # Asked for: the task's record says so, and keeps it for a resume.
         task = self.create(name="parent", mayOffer=True)
@@ -12542,8 +12602,10 @@ console.log(JSON.stringify(seen));
         # reads: an agent that asks before a tool unless told it changes
         # nothing, as Codex does, needn't ask.
         tools = {tool["name"]: tool for tool in replies[2]["result"]["tools"]}
-        self.assertEqual(sorted(tools), ["list_projects", "propose_task", "show_image", "withdraw_offer"])
+        self.assertEqual(sorted(tools), ["list_projects", "note_decision", "propose_task", "show_image",
+                                         "withdraw_offer"])
         self.assertIn("withdraw it with withdraw_offer", replies[1]["result"]["instructions"])
+        self.assertIn("note it with note_decision", replies[1]["result"]["instructions"])
         self.assertIn("show it with show_image", replies[1]["result"]["instructions"])
         for tool in tools.values():
             self.assertFalse(tool["annotations"]["destructiveHint"])
@@ -12642,6 +12704,76 @@ console.log(JSON.stringify(seen));
         # With no title it still has a name to be called by.
         self.call(task, "show_widget", widget_code="<svg></svg>")
         self.assertEqual(next(row for row in self.request("list")["result"] if row["id"] == task["id"])["shown"]["name"], "a page")
+
+    def test_an_agent_notes_its_choices_which_emacs_lists(self):
+        task = self.create(name="parent", mayOffer=True)
+        store = roost.Store(str(self.state))
+        before = store.read(task["id"])
+        said = self.call(task, "note_decision", decision="Keep notes in the task's record",
+                         why="Emacs reads the record already, at each refresh",
+                         instead="A file in the worktree, which Git would show as a change",
+                         plan="Show the agent's\nchoices in the panel")
+        self.assertNotIn("isError", said, said)
+        self.assertIn("Noted.", said["content"][0]["text"])
+        # No event of the agent's: its status and what you have seen stay.
+        after = store.read(task["id"])
+        self.assertEqual((after["status"], after.get("updatedAt")), (before["status"], before.get("updatedAt")))
+        # Its own stamp says which reply knows the notes better.
+        self.assertGreater(after["decisionsAt"], before["updatedAt"])
+        listed = next(row for row in self.request("list")["result"] if row["id"] == task["id"])
+        [note] = listed["decisions"]
+        self.assertEqual((note["decision"], note["why"], note["instead"]),
+                         ("Keep notes in the task's record", "Emacs reads the record already, at each refresh",
+                          "A file in the worktree, which Git would show as a change"))
+        # One paragraph, as the panel shows it.
+        self.assertEqual(listed["decisionPlan"]["text"], "Show the agent's choices in the panel")
+        # A note with no plan keeps the plan, and what it ruled out is
+        # optional.
+        self.call(task, "note_decision", decision="Cap each part", why="The record goes to Emacs whole")
+        listed = next(row for row in self.request("list")["result"] if row["id"] == task["id"])
+        self.assertEqual([note["decision"] for note in listed["decisions"]],
+                         ["Keep notes in the task's record", "Cap each part"])
+        self.assertNotIn("instead", listed["decisions"][1])
+        self.assertEqual(listed["decisionPlan"]["text"], "Show the agent's choices in the panel")
+        # Refused, and nothing changes: no why, too long, or what doesn't
+        # show as itself.
+        for bad in (dict(decision="x"), dict(why="y"), dict(decision=" ", why="y"),
+                    dict(decision="x" * (roost.DECISION_LIMITS["decision"] + 1), why="y"),
+                    dict(decision="x", why="y\u202ez")):
+            self.assertTrue(self.call(task, "note_decision", **bad)["isError"], bad)
+        self.assertEqual(len(store.read(task["id"])["decisions"]), 2)
+        # Only the latest are kept.
+        for number in range(roost.DECISIONS_KEPT):
+            self.call(task, "note_decision", decision="Choice %d" % number, why="Because")
+        kept = store.read(task["id"])["decisions"]
+        self.assertEqual(len(kept), roost.DECISIONS_KEPT)
+        self.assertEqual(kept[-1]["decision"], "Choice %d" % (roost.DECISIONS_KEPT - 1))
+        # Every note stays in the task's log, each with what it was about,
+        # also once the task is gone.
+        logged = [json.loads(line) for line in store.decisions(task["id"]).read_text().splitlines()]
+        self.assertEqual(len(logged), roost.DECISIONS_KEPT + 2)
+        self.assertEqual({key: logged[0][key] for key in ("task", "name", "repo", "branch", "decision", "plan")},
+                         dict(task=task["id"], name="parent", repo=before["repo"], branch=before["branch"],
+                              decision="Keep notes in the task's record",
+                              plan="Show the agent's choices in the panel"))
+        self.assertEqual(logged[-1]["id"], kept[-1]["id"])
+        self.assertNotIn("plan", logged[1])
+        self.assertEqual(oct(store.decisions(task["id"]).parent.stat().st_mode & 0o777), "0o700")
+        # A record another wrote, damaged or by hand, sends only the notes
+        # this helper would write.
+        record = store.read(task["id"])
+        record["decisions"] = [dict(decision="no id", why="w"), "text", kept[0]]
+        record["decisionPlan"] = "a string"
+        store.save(record)
+        listed = next(row for row in self.request("list")["result"] if row["id"] == task["id"])
+        self.assertEqual(listed["decisions"], [kept[0]])
+        self.assertNotIn("decisionPlan", listed)
+        # A stopped task notes nothing.
+        record["status"] = "stopped"
+        store.save(record)
+        self.assertTrue(self.call(task, "note_decision", decision="x", why="y")["isError"])
+        store.remove(task["id"])
+        self.assertEqual(len(store.decisions(task["id"]).read_text().splitlines()), roost.DECISIONS_KEPT + 2)
 
     def test_an_agent_shows_an_image_which_emacs_fetches(self):
         task = self.create(name="parent", mayOffer=True)
@@ -12791,7 +12923,8 @@ console.log(JSON.stringify(seen));
         argv = roost.ClaudeAgent().launch(store, store.read(talk["id"]), False)
         allowed = json.loads(Path(argv[argv.index("--settings") + 1]).read_text())["permissions"]["allow"]
         self.assertEqual(allowed, ["mcp__roost__propose_task", "mcp__roost__list_projects", "mcp__roost__show_image",
-                                   "mcp__roost__withdraw_offer", "Read(/%s/**)" % self.repo.resolve()])
+                                   "mcp__roost__withdraw_offer", "mcp__roost__note_decision",
+                                   "Read(/%s/**)" % self.repo.resolve()])
         # Without one, it is told to name it.
         refused = self.call(talk, "propose_task", title="Fix add", brief="Fix add in calc.py.")
         self.assertTrue(refused["isError"])
@@ -12840,7 +12973,7 @@ console.log(JSON.stringify(seen));
             settings = json.loads(Path(roost.claude_hook_settings(store, task)).read_text())
         self.assertEqual(settings["permissions"]["allow"],
                          ["mcp__roost__propose_task", "mcp__roost__list_projects", "mcp__roost__show_image",
-                          "mcp__roost__withdraw_offer", "Read(//srv/plain/**)"])
+                          "mcp__roost__withdraw_offer", "mcp__roost__note_decision", "Read(//srv/plain/**)"])
 
     def test_an_offer_names_only_a_repository_of_yours(self):
         parent = self.create(name="parent")
@@ -13790,6 +13923,12 @@ class History(unittest.TestCase):
         self.history.note("t1", dict(task, seen="1"), dict(task, seen="1", updatedAt="2"))
         changes = self.history.read(0)
         self.assertEqual([change["seen"] for change in changes], [True, False])
+
+    def test_a_history_it_cant_look_in_fails_nothing(self):
+        # As a folder whose permissions changed: running as root, a mode
+        # stops nothing, so Path says it here.
+        with patch.object(Path, "exists", side_effect=PermissionError(13, "Permission denied")):
+            self.history.note("t1", None, dict(status="starting"))
 
     def test_old_days_are_pruned_and_damaged_lines_skipped(self):
         self.folder.mkdir()

@@ -22,6 +22,7 @@ change without notice.
 
 Exits nonzero when something is new or a check fails.
 """
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -50,7 +51,7 @@ CODEX_PAYLOAD_FIELDS = ("hook_event_name", "session_id", "cwd", "tool_name", "to
 # Pi extension events Roost does not listen to, and why each changes nothing.
 PI_IGNORED_EVENTS = dict(
     {event: "a step inside a run, which agent_start and agent_end bound" for event in (
-        "after_provider_response", "agent_before_settle", "before_agent_start", "before_provider_headers",
+        "after_provider_response", "agent_before_settle", "before_provider_headers",
         "before_provider_request", "cache_warming_decision", "context", "context_with_system",
         "message_start", "provider_stream_event", "tool_call",
         "tool_execution_end", "tool_execution_start", "tool_execution_update", "tool_result",
@@ -71,6 +72,11 @@ PI_API = (r"isIdle\(\): boolean", r"hasPendingMessages\(\): boolean", r"sessionM
           r"interface UIPromptStartEvent \{[^}]*\btitle\?: string",
           r"interface InputEvent \{[^}]*\btext: string[^}]*\bsource: InputSource",
           r"type InputSource = [^;]*\"extension\"",
+          # Where Roost's server's instructions go in the system prompt.
+          r"interface BeforeAgentStartEventBase \{[^}]*\bsystemPromptOptions: NormalizedBuildSystemPromptOptions",
+          r"interface BeforeAgentStartEventResult \{[^}]*\bsystemPrompt\?: string",
+          # Pi renders each of these sections after the handlers, as a tag of its own.
+          r"interface BuildSystemPromptOptions \{[^}]*\bsections\?: Record<string, string>",
           # A tool call's input as the model writes it, for a page shown meanwhile.
           r"interface MessageUpdateEvent \{[^}]*\bassistantMessageEvent: AssistantMessageEvent")
 PI_FLAGS = ("--extension", "--session-dir", "--session")
@@ -247,6 +253,9 @@ def scan_pi():
         scan.report(False, "no extension types at %s; the scan needs updating" % types)
         return scan.problems
     declared = types.read_text()
+    # The options a handler edits are declared beside the system prompt.
+    with contextlib.suppress(OSError):
+        declared += (root / "dist/core/system-prompt.d.ts").read_text()
     events = set(re.findall(r'on\(event: "([a-z_]+)"', declared))
     listened = set(re.findall(r'pi\.on\("([a-z_]+)"', roost.PI_EXTENSION))
     scan.events(events, listened, PI_IGNORED_EVENTS, "extension event")
