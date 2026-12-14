@@ -4,6 +4,10 @@ What each release changes, and what to do when upgrading. Newest first.
 
 ## Unreleased
 
+- With Emacs's pgtk build, as on Wayland, the box for a review note opens in
+  a window below the line, as it does in a terminal. It was a child frame,
+  and closing one there can leave the frame under it without the keyboard,
+  so Magit seemed to hang after a note. Nothing to do when upgrading.
 - A task's agent notes the choices it makes as it makes them, with why
   and what it ruled out, through a new tool of Roost's, `note_decision`,
   for every agent that has Roost's tools (`roost-agent-offers`). The
