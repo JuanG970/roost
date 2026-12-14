@@ -1248,8 +1248,17 @@ def claude_answers(task, payload):
 CLAUDE_FOLDER_LIMIT = 200
 
 
+def claude_projects(command=None):
+    """The folder of the projects whose conversations a Claude started with
+    COMMAND keeps: in the CLAUDE_CONFIG_DIR an env in front of it sets, as in
+    env CLAUDE_CONFIG_DIR=/home/me/.claude-work claude, or this host's, or
+    ~/.claude."""
+    environ = unwrap_env(command, os.environ)[1] if isinstance(command, list) else os.environ
+    return Path(environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+
+
 def claude_project_folder(directory, whole=False):
-    """The folder in ~/.claude/projects that holds the transcripts of Claude
+    """The folder in Claude's projects folder that holds the transcripts of Claude
     Code sessions run in DIRECTORY, named as Claude Code names it: from the
     physical path, every UTF-16 unit but an ASCII letter or digit becomes
     "-", and a longer name is cut and given a hash of the whole path.
@@ -1457,7 +1466,8 @@ class ClaudeAgent:
         session = task.get("agentSession") or task.get("claudeSession")
         if not session or not isinstance(task.get("worktree"), str):
             return None
-        return Path.home() / ".claude" / "projects" / claude_project_folder(task["worktree"]) / (session + ".jsonl")
+        return (claude_projects(task.get("command")) / claude_project_folder(task["worktree"])
+                / (session + ".jsonl"))
 
     def last_message(self, task):
         path = self.transcript(task)
@@ -1513,20 +1523,26 @@ class ClaudeAgent:
         named after the worktree's path. That naming is lossy ("/a/b" and
         "/a-b" share a name), so `wrote_in' tells their messages apart.
         Subagents' conversations are in subfolders; only the task's own are
-        searched. Past DEADLINE, a `time.monotonic' value, it raises
-        SearchTimeUp."""
-        projects = Path.home() / ".claude" / "projects"
+        searched. Each task's are in the Claude config its command names, and
+        a retired one's in this host's or a live task's. Past DEADLINE, a
+        `time.monotonic' value, it raises SearchTimeUp."""
         # Folders of directories in the worktrees begin so; Claude cuts long
         # names, and so the start of this one, at the same length.
         prefix = (claude_project_folder(str(store.root / "worktrees"), whole=True) + "-")[:CLAUDE_FOLDER_LIMIT]
-        folders = {projects / claude_project_folder(task["worktree"]) for task in tasks}
-        with contextlib.suppress(OSError):
-            for folder in projects.iterdir():
-                if time.monotonic() > deadline:
-                    raise SearchTimeUp
-                if folder.name[:CLAUDE_FOLDER_LIMIT].startswith(prefix):
-                    folders.add(folder)
-        for folder in folders:
+        # By their real paths: a config reached by two names, through a link,
+        # is searched once.
+        folders = {os.path.realpath(claude_projects(task.get("command")) / claude_project_folder(task["worktree"]))
+                   for task in tasks}
+        configs = {os.path.realpath(claude_projects(command))
+                   for command in [None] + [task.get("command") for task in tasks]}
+        for projects in configs:
+            with contextlib.suppress(OSError):
+                for folder in Path(projects).iterdir():
+                    if time.monotonic() > deadline:
+                        raise SearchTimeUp
+                    if folder.name[:CLAUDE_FOLDER_LIMIT].startswith(prefix):
+                        folders.add(os.path.realpath(folder))
+        for folder in map(Path, folders):
             with contextlib.suppress(OSError):
                 yield from folder.glob("*.jsonl")
 
@@ -1536,9 +1552,10 @@ class ClaudeAgent:
 
     def conversation_file(self, store, task):
         """TASK's conversation, for `read_conversation', or None: a file
-        among Claude's projects, wherever a hook said it was."""
+        among the projects of the Claude its command starts, wherever a hook
+        said it was."""
         path = self.transcript(task)
-        projects = os.path.realpath(Path.home() / ".claude" / "projects")
+        projects = os.path.realpath(claude_projects(task.get("command")))
         return path if path and os.path.realpath(path).startswith(projects + os.sep) else None
 
     def wrote_in(self, entry):
@@ -2504,6 +2521,40 @@ class OpenCodeAgent:
 def validate_command(command, label):
     if not isinstance(command, list) or not command or not all(isinstance(x, str) and x for x in command):
         raise RoostError(label + " command must be a nonempty argument list")
+
+
+def unwrap_env(command, environ):
+    """Where the program starts in COMMAND, past each env in front of it, as
+    in env CLAUDE_CONFIG_DIR=/home/me/.claude-work claude, and what the
+    environment ENVIRON becomes on the way. An env Roost doesn't follow, with
+    another option, such as -S, or no program, leaves COMMAND as it is:
+    (0, ENVIRON)."""
+    start, changed = 0, dict(environ)
+    while start < len(command) and os.path.basename(command[start]) == "env":
+        i = start + 1
+        while i < len(command):
+            arg = command[i]
+            if arg in ("-i", "--ignore-environment", "-"):
+                changed.clear()
+            elif arg in ("-u", "--unset") and i + 1 < len(command):
+                i += 1
+                changed.pop(command[i], None)
+            elif arg.startswith("--unset="):
+                changed.pop(arg[len("--unset="):], None)
+            elif arg.startswith("-u") and len(arg) > 2:
+                changed.pop(arg[2:], None)
+            elif arg.startswith("-"):
+                return 0, dict(environ)
+            elif "=" in arg:
+                name, value = arg.split("=", 1)
+                changed[name] = value
+            else:
+                break
+            i += 1
+        if i == len(command):
+            return 0, dict(environ)
+        start = i
+    return start, changed
 
 
 AGENTS = {"claude": ClaudeAgent(), "codex": CodexAgent(), "pi": PiAgent(), "opencode": OpenCodeAgent()}
@@ -9897,10 +9948,10 @@ def doctor(store, request):
     path = agent_path(os.environ.get("PATH", ""))
     env = dict(os.environ, PATH=path)
 
-    def run(argv):
+    def run(argv, environ=env):
         try:
             result = subprocess.run(argv, text=True, errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    env=env, timeout=30)
+                                    env=environ, timeout=30)
             return result.returncode, result.stdout.strip()
         except (OSError, subprocess.TimeoutExpired) as exc:
             return None, str(exc)
@@ -9916,15 +9967,18 @@ def doctor(store, request):
           None if os.access(store.root, os.W_OK) else "Make the directory writable")
     for agent, command in sorted((request.get("commands") or {}).items()):
         label = {"pi": "Pi", "opencode": "OpenCode"}.get(agent, agent.capitalize())
-        if not isinstance(command, list) or not command or not isinstance(command[0], str):
+        if not isinstance(command, list) or not command or not all(isinstance(arg, str) for arg in command):
             check(label, False, "no command configured", "Set roost-agent-commands")
             continue
-        executable = shutil.which(command[0], path=path)
+        # The agent behind an env, run with what the env changes, such as the
+        # account CLAUDE_CONFIG_DIR picks.
+        start, environ = unwrap_env(command, env)
+        executable = shutil.which(command[start], path=environ.get("PATH", path))
         if not executable:
-            check(label, False, command[0] + " not found",
+            check(label, False, command[start] + " not found",
                   "Install %s on this host, or point roost-agent-commands at it" % label)
             continue
-        code, out = run([executable, "--version"])
+        code, out = run([executable, "--version"], environ)
         version = version_of(out)
         detail = out.splitlines()[0] if out else executable
         if agent == "codex" and not (version and version >= (0, 160, 0)):
@@ -9935,16 +9989,18 @@ def doctor(store, request):
                   % ".".join(map(str, CLAUDE_MIN_VERSION)), executable)
             continue
         if agent == "claude":
-            code, out = run([executable, "auth", "status"])
+            code, out = run([executable, "auth", "status"], environ)
             try:
                 signed_in = json.loads(out).get("loggedIn")
             except ValueError:
                 signed_in = None
             if signed_in is False:
-                check(label, False, detail, "Run `claude` once on this host to sign in", executable)
+                check(label, False, detail,
+                      "Run `%s` once on this host to sign in" % shlex.join(command[:start + 1]),
+                      executable)
                 continue
         elif agent == "codex":
-            code, out = run([executable, "login", "status"])
+            code, out = run([executable, "login", "status"], environ)
             if code != 0 or "logged in" not in out.lower():
                 check(label, False, detail, "Run `codex login` on this host", executable)
                 continue

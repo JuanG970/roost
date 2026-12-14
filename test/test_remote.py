@@ -34,6 +34,10 @@ import uuid
 from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "scripts/roost_remote.py"
+# Claude keeps its conversations where CLAUDE_CONFIG_DIR says, if it says. The
+# tests give them a HOME of their own, whatever account runs them.
+os.environ.pop("CLAUDE_CONFIG_DIR", None)
+
 spec = importlib.util.spec_from_file_location("roost_remote", SOURCE)
 roost = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(roost)
@@ -7896,6 +7900,29 @@ class Lifecycle(unittest.TestCase):
         self.assertTrue(claude("2.1.78")["ok"])
         self.assertTrue(claude("2.1.303")["ok"])
 
+    def test_doctor_checks_the_agent_behind_an_env(self):
+        # Its version, and whether it is signed in with what env changes,
+        # such as the account CLAUDE_CONFIG_DIR picks.
+        path = self.root / "claude"
+        path.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo "${SAYS:-2.1.303} (Claude Code)"; '
+                        'else echo "{\\"loggedIn\\": ${SIGNED_IN:-false}}"; fi\n')
+        path.chmod(0o755)
+
+        def claude(*prefix, program=path):
+            command = list(prefix) + [str(program), "--add-dir=/nowhere"]
+            reply = self.request("doctor", commands={"claude": command})
+            return {check["name"]: check for check in reply["result"]}["Claude"]
+        signed_in = claude("env", "SIGNED_IN=true")
+        self.assertTrue(signed_in["ok"], signed_in)
+        self.assertEqual((signed_in["detail"], signed_in["path"]), ("2.1.303 (Claude Code)", str(path)))
+        with patch.dict(os.environ, SIGNED_IN="true"):
+            signed_out = claude("env", "-u", "SIGNED_IN")
+        self.assertFalse(signed_out["ok"], signed_out)
+        self.assertIn("Run `env -u SIGNED_IN %s` once" % shlex.quote(str(path)), signed_out["hint"])
+        self.assertIn("Upgrade to Claude Code", claude("env", "SAYS=2.1.77")["hint"])
+        self.assertEqual(claude("env", "A=b", program="/does/not/exist/claude")["detail"],
+                         "/does/not/exist/claude not found")
+
     def github(self):
         """A local bare origin and a fake gh first on PATH, recording its arguments."""
         self.origin = self.root / "origin.git"
@@ -14214,9 +14241,10 @@ class Search(unittest.TestCase):
         self.repo = "/work/shop"
         self.repo_hash = hashlib.sha256(self.repo.encode()).hexdigest()[:10]
 
-    def conversation(self, worktree, session, entries):
-        """Write a conversation Claude ran in WORKTREE, as Claude names and records it."""
-        folder = self.home / ".claude/projects" / roost.claude_project_folder(str(worktree))
+    def conversation(self, worktree, session, entries, config=None):
+        """Write a conversation Claude ran in WORKTREE, as Claude names and
+        records it, in its CONFIG folder or ~/.claude."""
+        folder = (config or self.home / ".claude") / "projects" / roost.claude_project_folder(str(worktree))
         folder.mkdir(parents=True, exist_ok=True)
         (folder / (session + ".jsonl")).write_text(
             "".join(json.dumps(dict(dict(cwd=str(worktree)), **entry)) + "\n" for entry in entries))
@@ -14469,6 +14497,27 @@ class Search(unittest.TestCase):
             fields["internal_chat_message_metadata_passthrough"] = dict(content_item_kinds=kinds, turn_id="t")
         return dict(type="response_item", timestamp=self.stamp(minute),
                     payload=dict(type="message", role=role, content=[dict(type=part, text=words)], **fields))
+
+    def test_each_tasks_conversations_are_searched_in_its_claude_config(self):
+        worktree = lambda slug: self.state / "worktrees" / self.repo_hash / slug
+        other = self.home / "other-account"
+
+        def task(task_id, slug, config):
+            self.store.save(dict(id=task_id, name=slug, repo=self.repo, worktree=str(worktree(slug)), status="ready",
+                                 command=["env", "CLAUDE_CONFIG_DIR=%s" % config, "claude"]))
+        task("1a1a1a1a1a1a1a1a", "other-task-1a1a1a", other)
+        self.conversation(worktree("other-task-1a1a1a"), "s1", [self.said("user", "heron one", 1)], other)
+        # Retired under the other account: found while a task is there.
+        (self.state / "worktrees" / self.repo_hash).mkdir(parents=True, exist_ok=True)
+        self.conversation(worktree("old-task-3c3c3c"), "s3", [self.said("user", "heron three", 3)], other)
+        # A folder reached by two names is searched once.
+        (self.home / "work").symlink_to(self.home / ".claude")
+        task("4d4d4d4d4d4d4d4d", "work-task-4d4d4d", self.home / "work")
+        self.conversation(worktree("work-task-4d4d4d"), "s4", [self.said("user", "heron four", 4)])
+        found = {task["name"]: task for task in self.search("heron")["tasks"]}
+        self.assertEqual(set(found), {"other-task-1a1a1a", "old task", "work-task-4d4d4d"})
+        self.assertEqual(([hit["text"] for hit in found["work-task-4d4d4d"]["hits"]],
+                          found["work-task-4d4d4d"]["more"]), (["heron four"], 0))
 
     def test_codex_rollouts_are_searched_by_where_their_sessions_started(self):
         live = self.state / "worktrees" / self.repo_hash / "fix-csv-quoting-0a1b2c"
@@ -14816,6 +14865,19 @@ class ReadConversation(unittest.TestCase):
         self.assertIn("<p class=working>No reply yet.</p>", page)
         self.assertIn("<section class=turn id=last>", page)
 
+    def test_a_claude_conversation_is_read_in_the_config_its_command_names(self):
+        other = self.home / "other-account"
+        worktree = self.task("claude", agentSession="s1",
+                             command=["env", "CLAUDE_CONFIG_DIR=%s" % other, "claude"])
+        folder = self.conversation(worktree, "s1", [self.said("user", "Quote CSV fields", 1)], other)
+        self.assertIn("<p>Quote CSV fields</p>", self.read("0a1b2c3d4e5f6a7b")["page"])
+        # Only there: a file a hook named elsewhere is not read, though it is
+        # among another config's projects.
+        self.task("claude", agentSession="s1", transcript=str(folder / "s1.jsonl"), command=["claude"])
+        result = self.read("0a1b2c3d4e5f6a7b")
+        self.assertNotIn("Quote CSV fields", result["page"])
+        self.assertFalse(result["whole"])
+
     def test_codex_and_pi_are_read_from_their_own_records(self):
         worktree = self.task("codex", agentSession="abc-123")
         self.rollout("abc-123", worktree, [
@@ -14969,6 +15031,31 @@ class LastMessage(unittest.TestCase):
         self.assertEqual(roost.last_message(task), "first part\n\nsecond part")
         legacy = dict(task, agentSession=None, claudeSession="s1")
         self.assertEqual(roost.last_message(legacy), "first part\n\nsecond part")
+
+    def test_claude_transcripts_are_in_the_config_its_command_starts_it_with(self):
+        # Before Claude says where its transcript is: under CLAUDE_CONFIG_DIR
+        # as an env in front of the command leaves it, else ~/.claude.
+        said = lambda value: {"message": {"role": "assistant", "content": [{"type": "text", "text": value}]}}
+        other = self.home / "other"
+        self.write("other/projects/-work-wt/s1.jsonl", [said("other")])
+        self.write(".claude/projects/-work-wt/s1.jsonl", [said("usual")])
+        task = dict(agent="claude", worktree="/work/wt", agentSession="s1")
+        unset = ["env", "LANG=C", "env", "-u", "CLAUDE_CONFIG_DIR", "claude"]
+        with patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(other)):
+            self.assertEqual(roost.last_message(task), "other")
+            self.assertEqual(roost.last_message(dict(task, command=unset)), "usual")
+        self.assertEqual(roost.last_message(dict(task, command=["claude"])), "usual")
+        self.assertEqual(roost.last_message(
+            dict(task, command=["env", "CLAUDE_CONFIG_DIR=%s" % other, "claude"])), "other")
+
+    def test_an_env_in_front_of_a_command_is_followed(self):
+        unwrap = lambda command: roost.unwrap_env(command, dict(A="1", B="2"))
+        self.assertEqual(unwrap(["claude", "A=3"]), (0, dict(A="1", B="2")))
+        self.assertEqual(unwrap(["env", "-uA", "--unset=B", "C=/x/claude", "claude"]), (4, dict(C="/x/claude")))
+        self.assertEqual(unwrap(["/usr/bin/env", "-i", "B=3", "env", "--unset", "B", "claude"]), (6, {}))
+        # What it doesn't follow, it leaves as it is.
+        self.assertEqual(unwrap(["env", "-S", "A=3 claude"]), (0, dict(A="1", B="2")))
+        self.assertEqual(unwrap(["env", "A=3"]), (0, dict(A="1", B="2")))
 
     def test_claude_folders_are_named_as_claude_code_names_them(self):
         # Expected names computed with Claude Code's own function, in Node.

@@ -1112,6 +1112,13 @@ header line. A failed creation keeps the draft.
 - `roost-default-agent`, `roost-agent-commands`: which agent new tasks use, and
   each CLI with extra arguments, such as `("claude" "claude" "--model" "sonnet")`.
   Roost owns worktree, resume and hook flags and rejects conflicting ones.
+  Roost runs the command itself, not through your shell, so an alias doesn't
+  apply. For another Claude account, put `env` in front:
+  `("claude" "env" "CLAUDE_CONFIG_DIR=/home/me/.claude-work" "claude")`, with
+  the path written out, as `env` doesn't expand `~`. Search and `V` find a
+  task's conversation in its account's folder, and search finds a removed
+  task's while a task you have uses that account, or the host's environment
+  names it.
 - `.worktreeinclude`, a file in the project's primary checkout: the files Git
   ignores that a new worktree should have, such as `.env`, which a worktree
   otherwise lacks. It takes `.gitignore`'s patterns, and Roost copies the
