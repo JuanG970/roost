@@ -5108,6 +5108,10 @@ BODY gets the window and the last task's key."
         (remove-hook 'minibuffer-exit-hook #'roost--catch-up-frames)
         (setq roost--frames-left-out nil)))))
 
+;; Only an Emacs with a window system has this C variable, so one without
+;; needs telling that the test's `let' of it is what roost.el reads.
+(defvar overflow-newline-into-fringe)
+
 (ert-deftest roost-measures-a-window-of-another-frame-without-selecting-it-while-a-minibuffer-is-open ()
   ;; `window-max-chars-per-line' and `window-font-width' select the window,
   ;; and so its frame: each poll's redraw of a panel in another frame did,
