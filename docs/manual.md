@@ -315,6 +315,16 @@ task, with nothing written to the agent's own settings, and run it without
 asking you ([Security](#security) says how). How often an agent offers
 rests on the model. This is an experiment: it may change or go.
 
+Ask an agent coordinating its offered tasks how its work is going: it can
+use `list_descendants` to read its own pending offers, and the names,
+parent IDs, recorded statuses, attention, known pull requests and pending
+offer titles of its child tasks and their descendants on that host. It
+does not refresh Git, tmux or the forge. A task that is no longer recorded,
+or whose parent record is gone, may be absent; that does not say it
+finished. The reply is limited to 100 descendants and marks truncation.
+The tool gives no conversations, offer briefs, or way to start, message,
+approve, merge or otherwise act on those tasks; those choices stay yours.
+
 - Pi needs 0.99.0 or newer, which has an MCP client. It is shown the tools
   but not the sentences on when to use them, so it offers when you ask it
   to. With Pi's MCP support turned off in its settings, Pi reports Roost's
@@ -422,7 +432,7 @@ perspectives or tabs, it shows in a task's workspace, and in one of your own,
 such as perspective.el's `main`, only while that shows a task's terminal, so a
 shell of your own there doesn't look like a task. Each task there is its name
 and, at the right, its status ([What a task says](#what-a-task-says)). A
-click opens the task,
+click or `RET` opens the task,
 quitting any question you left open in the minibuffer, which would hold it back,
 and closing a menu left open. Each project's heading ends with a `+` that
 drafts a task there. With perspectives or tabs and no task yet, there is no
@@ -437,6 +447,11 @@ The task panel docked beside a terminal collapses the same way: the `»`
 before the task's name, or `M-x roost-task-panel-collapse`, leaves a strip at the frame's
 right edge and gives the terminal its columns, and a click on the strip, or
 `RET` there, expands it to the width it had.
+
+Both arrows stay in the header as you scroll. The Roost menu bar offers
+**Collapse sidebar** and **Collapse task panel**, changing each to **Expand**
+while its pane is a strip. The dashboard header's **? all commands** opens
+the same command menu as `?` or `h` on the task at point.
 
 **Talk first.** Below the sidebar's tasks, "New conversation" opens an agent's
 terminal at once, in no project of yours, with nothing to write first: you
@@ -1229,6 +1244,14 @@ header line. A failed creation keeps the draft.
   merged, a dash is a host out of reach, a small dot waits for nothing).
   The colours are made from your theme's, and no text differs; nil draws
   the same words without any of it, each light a dot.
+- `roost-accent-faces` (t) uses your theme's colours for titles and keys,
+  rules under section labels, quieter secondary text and a tint on the
+  current task in the sidebar. It applies to the dashboard, sidebar and
+  task panel when `roost-decorate` is on. A view shown in frames with
+  different colours keeps the theme's own colours until they agree.
+  Use `(setopt roost-accent-faces nil)`
+  to restore the ordinary faces in open views and new ones, keeping the
+  other decorations. Set it to `t` to bring the accents back.
 - `roost-leave-pull-requests` (nil): leave each new task's pull request to
   its agent, as [`L`](#a-pull-request-left-to-its-agent) does for one task.
   For tasks started after you turn it on.
@@ -1289,11 +1312,26 @@ header line. A failed creation keeps the draft.
 - `roost-state-directory`: where each host keeps task records, the helper and
   worktrees; default `~/.local/share/roost`.
 - `roost-socket-name`: the tmux socket (default `main`). Each task has a
-  session of its own, named after its project and task.
+  session of its own, named after its project and task. Roost remembers
+  the server's absolute socket path for each task, even if a later Emacs
+  has a different `TMUX_TMPDIR`. If an older task still has another run,
+  resume and removal refuse until you end the duplicate yourself.
+  Before removal, also close an old task shell left behind when you
+  moved the agent to another window; simply stopping the task leaves
+  such a shell alone.
+  If a candidate server will not answer, Roost also refuses those
+  actions; you can still explicitly forget the record, leaving Git work
+  and any panes whose ownership it cannot verify alone. If Roost saw an
+  extra runner but could not establish its socket, it retains that warning
+  even after the runner disappears. End any remaining runs by hand and
+  use `X` to forget the record without deleting Git work.
 - `roost-sidebar-width` (30), `roost-task-panel-width` (44): the sidebar and
   the panel docked beside a task's terminal. Drag either's edge to change it
   for every task, until Emacs exits; a task's workspace doesn't keep its own.
-  Either collapsed to a strip comes back at that width.
+  Either collapsed to a strip comes back at that width. With graphical
+  scroll bars, drag the divider beside the bar. If the frame has no
+  vertical dividers, Roost adds six-pixel dividers between its windows
+  while a sidebar or panel is present. A width you set takes precedence.
 - `roost-sidebar-recent-projects` (3): how many projects with no tasks the
   sidebar lists on each host for a new task; 0 lists none, nor "Other
   directory…".
@@ -1318,8 +1356,8 @@ header line. A failed creation keeps the draft.
   font; make it inherit `default` for one font throughout. `roost-field` is
   for actions and files you can click, plain until the mouse is over them;
   make it inherit `link` to underline them. `roost-current` is the band
-  across the sidebar's row for the task you are working on. Colour is kept
-  for what needs you, so line counts (`roost-diff-added`,
+  across the sidebar's row for the task you are working on. Status colours
+  are kept for what needs you, so line counts (`roost-diff-added`,
   `roost-diff-removed`), an open or merged pull request and passed checks
   are plain; make the line counts inherit `success` and `error` to colour
   them as Magit does.
@@ -1717,10 +1755,15 @@ What runs where:
   and no more: every refusal reads the same. Its tool `propose_task` writes an offer
   into the record of the task whose agent called it, and nothing else;
   `withdraw_offer` takes one of that task's own offers out of it, while it
-  waits, and nothing else; and
-  `list_projects` names the projects that host has run tasks in: none of
-  the four runs a program or reaches another task. The task's own Claude
-  settings allow them without asking. An offer may name another project,
+  waits, and nothing else.
+  `list_projects` names the projects that host has run tasks in.
+  `list_descendants` reads the current task's own offers and a bounded
+  metadata snapshot of its recorded descendants, following parent IDs
+  from the task ID fixed when its MCP server starts, never a supplied
+  selector. It does not read transcripts, prompts or offer briefs, run a
+  program, query the forge, or change the records. Unrelated tasks and
+  siblings remain outside its result. The task's own Claude settings
+  allow these tools without asking. An offer may name another project,
   by the folder of a Git repository there, which you read in its draft; a
   conversation's must, and its Claude settings also let it read, and only
   read, the files of the projects `list_projects` names without asking. An offer's title and brief can

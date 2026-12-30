@@ -4,6 +4,28 @@ What each release changes, and what to do when upgrading. Newest first.
 
 ## Unreleased
 
+- An agent coordinating work it offered can read its own task tree with
+  `list_descendants`: children, grandchildren, their recorded statuses,
+  pending offers and known pull requests. It cannot act on another task.
+  Agents get the tool when they next start or resume with Roost's tools on.
+
+- Tasks remember the full path of their tmux server, so starting Emacs
+  from the Dock or a shell with a different `TMUX_TMPDIR` does not start
+  another agent. Roost locates older tasks by their owned panes, and
+  refuses to resume or remove a task while an extra run remains live.
+  Exit any duplicate runs by hand before resuming or discarding.
+
+- Drag the divider beside a scroll bar to resize a pane. Roost supplies
+  one on frames without dividers while a pane is present. Reloading
+  `roost.el` updates the sidebar's `RET` binding, dashboard header and
+  view faces in open buffers. No settings need changing.
+- `RET` opens a sidebar task again. Both panes have wider collapse buttons
+  that stay in view and Collapse and Expand actions in the Roost menu.
+  Click `? all commands` in the dashboard header to open the command menu.
+  No setup is needed.
+- The dashboard, sidebar and task panel use your theme's colours to pick
+  out headings and keys and soften secondary text. No setup is needed.
+  Use `(setopt roost-accent-faces nil)` to keep the previous faces.
 - With Emacs's pgtk build, as on Wayland, the box for a review note opens in
   a window below the line, as it does in a terminal. It was a child frame,
   and closing one there can leave the frame under it without the keyboard,
