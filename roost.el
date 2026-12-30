@@ -132,6 +132,8 @@
 (defvar persp-modestring-dividers)
 (defvar persp-sort)
 (defvar compilation-arguments)
+;; A variable of C that only an Emacs with a window system has.
+(defvar overflow-newline-into-fringe)
 
 ;;;; Customization
 
