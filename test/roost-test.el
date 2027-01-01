@@ -22055,3 +22055,215 @@ With TILED, the terminal is a pane of a tiled tmux window."
               (with-current-buffer buffer (roost-quit-image))
               (should (= (length (window-list)) 2))))
         (kill-buffer buffer)))))
+
+(ert-deftest roost-a-page-starts-polling-once-when-its-view-finishes-loading ()
+  ;; A host reply can draw the view within TRAMP's temporary timer list.
+  ;; Its load event comes to the regular command loop.
+  (roost-test--isolated
+   (with-temp-buffer
+     (let ((buffer (current-buffer)) (live 'new)
+           (last-input-event '(xwidget-event load-changed view "load-finished")))
+       (cl-letf (((symbol-function 'xwidget-buffer) (lambda (_view) buffer))
+                 ((symbol-function 'roost--page-view) (lambda () live))
+                 ((symbol-function 'xwidget-webkit-execute-script) #'ignore))
+         (unwind-protect
+             (progn
+               (roost--page-event 'old 'load-changed)
+               (should-not roost--shown-page-timer)
+               (roost--page-event live 'load-changed)
+               (let ((timer roost--shown-page-timer))
+                 (should (timerp timer))
+                 (should (memq timer timer-list))
+                 (roost--page-event live 'load-changed)
+                 (should (eq timer roost--shown-page-timer))
+                 (roost--drop-page)
+                 (should-not (memq timer timer-list))))
+           (roost--drop-page)))))))
+
+(ert-deftest roost-a-page-fits-beside-the-terminal-when-both-can-be-read ()
+  (roost-test--isolated
+   (should (= 64 (roost--page-columns 160 9)))
+   (should (= 40 (roost--page-columns 120 9)))
+   (should-not (roost--page-columns 110 9))
+   (should-not (roost--page-columns 120 8))))
+
+(ert-deftest roost-a-page-arriving-during-attach-does-not-redisplay-a-tramp-directory ()
+  (roost-test--isolated
+   (with-temp-buffer
+     (setq default-directory "/ssh:example.invalid:")
+     (roost-shown-page-mode)
+     (should (equal default-directory temporary-file-directory)))))
+
+(ert-deftest roost-a-page-leaves-the-brief-and-80-usable-terminal-columns ()
+  (roost-test--isolated
+   (with-temp-buffer
+     (let ((terminal (selected-window)) (columns 123) (panel 'panel) layout
+           (roost-task-panel-mode t) (roost-sidebar-mode nil)
+           (roost--panel-collapsed nil) (roost--side-widths nil)
+           (roost-sidebar-width 30) (roost-task-panel-width 44))
+       (setq-local roost--shown-page "Page" roost--shown-task '(nil "test"))
+       (puthash roost--shown-task '((standing (at . "now"))) roost--tasks)
+       (cl-letf (((symbol-function 'roost--task-panel-window) (lambda () panel))
+                 ((symbol-function 'window-total-width) (lambda (&rest _) (+ columns 2)))
+                 ((symbol-function 'window-body-width) (lambda (&rest _) columns))
+                 ((symbol-function 'frame-char-width) (lambda (&rest _) 8))
+                 ((symbol-function 'roost--draw-shown) #'ignore)
+                 ((symbol-function 'display-buffer)
+                  (lambda (_buffer action &rest _) (setq layout (cdr action)) nil)))
+         (roost--display-shown (current-buffer) terminal)
+         (should (eq 'right (alist-get 'direction layout)))
+         (should (= 43 (alist-get 'window-width layout)))
+         (setq columns 98)
+         (roost--display-shown (current-buffer) terminal)
+         (should (eq 'below (alist-get 'direction layout)))
+         ;; With a perspective over SSH the page arrived before both
+         ;; the first reply and the two side windows.
+         (setq columns 172 panel nil roost-sidebar-mode t)
+         (puthash roost--shown-task '((status . "running")) roost--tasks)
+         (roost--display-shown (current-buffer) terminal)
+         (should (eq 'below (alist-get 'direction layout))))))))
+
+;; Copilot's finding on #401: an idle task's page took the columns of a
+;; sidebar yet to dock, which then came out of the terminal's 80.
+(ert-deftest roost-a-page-of-an-idle-task-leaves-room-for-the-sidebar ()
+  (roost-test--isolated
+   (let ((terminal (selected-window)) (columns 128) (panel nil) (docked nil)
+         (roost-task-panel-mode t) (roost-sidebar-mode t)
+         (roost--panel-collapsed nil) (roost--side-widths nil)
+         (roost-sidebar-width 30) (roost-task-panel-width 44)
+         (buffer-window (symbol-function 'get-buffer-window))
+         (task '((status . "idle"))))
+     (cl-letf (((symbol-function 'roost--task-panel-window) (lambda () panel))
+               ((symbol-function 'get-buffer-window)
+                (lambda (&optional buffer &rest more)
+                  (if (equal buffer roost--sidebar-buffer) docked
+                    (apply buffer-window buffer more))))
+               ((symbol-function 'window-body-width) (lambda (&rest _) columns))
+               ((symbol-function 'frame-char-width) (lambda (&rest _) 9)))
+       (should-not (roost--make-room-for-page terminal task))
+       ;; Once the sidebar has its columns, the rest are the page's.
+       (setq docked terminal)
+       (should (= 48 (roost--make-room-for-page terminal task)))
+       (setq docked nil columns 158)
+       (should (= 48 (roost--make-room-for-page terminal task)))
+       ;; The panel gives its columns up only where that is enough for
+       ;; the page with the sidebar there too.
+       (with-temp-buffer
+         (setq major-mode 'roost-task-info-mode)
+         (let ((info (current-buffer)) (closed nil))
+           (setq panel 'panel columns 84)
+           (cl-letf (((symbol-function 'window-main-window) (lambda (&rest _) terminal))
+                     ((symbol-function 'window-buffer) (lambda (&rest _) info))
+                     ((symbol-function 'window-total-width) (lambda (&rest _) 44))
+                     ((symbol-function 'delete-window)
+                      (lambda (&rest _) (setq closed t columns (+ columns 44)))))
+             (should-not (roost--make-room-for-page terminal task))
+             (should-not closed)
+             (setq columns 114)
+             (should (= 48 (roost--make-room-for-page terminal task)))
+             (should closed))))))))
+
+;; Copilot's second finding on #401: a collapsed panel docks as a strip
+;; beside any terminal, and its columns came out of the terminal's 80.
+(ert-deftest roost-a-page-leaves-room-for-a-collapsed-panel-yet-to-dock ()
+  (roost-test--isolated
+   (let ((terminal (selected-window)) (columns 118) (panel nil) (divider 0)
+         (roost-task-panel-mode t) (roost-sidebar-mode nil)
+         (roost--panel-collapsed t) (roost--side-widths nil))
+     (cl-letf (((symbol-function 'roost--task-panel-window) (lambda () panel))
+               ((symbol-function 'roost--divider-columns) (lambda () divider))
+               ((symbol-function 'window-body-width) (lambda (&rest _) columns))
+               ((symbol-function 'frame-fringe-width) (lambda (&rest _) 16))
+               ((symbol-function 'frame-char-width) (lambda (&rest _) 9)))
+       (dolist (task '(((status . "idle")) ((status . "running"))
+                       ((status . "idle") (standing (at . "now")))))
+         (setq columns 118 panel nil divider 0)
+         ;; The strip is two columns and its fringes, four in all.
+         (should-not (roost--make-room-for-page terminal task))
+         (setq columns 122)
+         (should (= 38 (roost--make-room-for-page terminal task)))
+         ;; Scroll bars bring a divider beside the terminal with it.
+         (setq divider 1)
+         (should-not (roost--make-room-for-page terminal task))
+         (setq divider 0 panel terminal columns 118)
+         (should (= 38 (roost--make-room-for-page terminal task))))))))
+
+(ert-deftest roost-show-me-needs-a-live-agent-with-page-tools-and-a-web-view ()
+  (roost-test--isolated
+   (let ((task (append '((mayOffer . t) (mayShowPages . t) (live . t)) (roost-test--task))))
+     (cl-letf (((symbol-function 'roost--pages-p) #'always)
+               ((symbol-function 'roost--send-draft) (lambda (&rest _) (ert-fail "Unexpected draft"))))
+       (should (roost--action-applies-p task 'roost-show-me))
+       (dolist (field '(mayOffer mayShowPages live))
+         (let ((without (cons (cons field nil) task)))
+           (should-not (roost--action-applies-p without 'roost-show-me))
+           (should-error (roost-show-me without) :type 'user-error)))
+       (cl-letf (((symbol-function 'roost--pages-p) #'ignore))
+         (should-not (roost--action-applies-p task 'roost-show-me))
+         (should-error (roost-show-me task) :type 'user-error))))))
+
+(ert-deftest roost-show-me-drafts-for-the-page-even-when-another-task-is-current ()
+  (roost-test--isolated
+   (roost-test--with-send-buffers
+    (let* ((task (roost--cache-task "dev" (append '((mayOffer . t) (mayShowPages . t)) (roost-test--task))))
+           ;; Same name and id on another host.
+           (other (roost--cache-task nil (roost-test--task)))
+           (roost--current-task (roost--key other)))
+      (cl-letf (((symbol-function 'roost--pages-p) #'always)
+                ((symbol-function 'pop-to-buffer) #'set-buffer)
+                ((symbol-function 'roost--send-text) (lambda (&rest _) (ert-fail "Unexpected send"))))
+        (with-temp-buffer
+          (setq roost--shown-task (roost--key task))
+          (roost-shown-page-mode)
+          (should (eq (key-binding "a") #'roost-show-me))
+          (should (eq (key-binding "z") #'roost-enlarge-image))
+          (should (eq (key-binding "q") #'roost-quit-image))
+          (should (equal (roost--key (roost--task-at-point)) (roost--key task)))
+          (save-current-buffer
+            (call-interactively #'roost-show-me)
+            (should (derived-mode-p 'roost-send-mode))
+            (should (equal (roost--key roost--send-task) (roost--key task)))
+            (should (string-match-p "show_widget" (buffer-string)))
+            (let ((first (buffer-string)))
+              (roost-show-me task)
+              (should (equal first (buffer-string)))))
+          (remhash (roost--key task) roost--tasks)
+          (should-error (roost--task-at-point) :type 'user-error)
+          (should-error (call-interactively #'roost-show-me) :type 'user-error)))))))
+
+(ert-deftest roost-show-me-keeps-a-draft-and-review-notes-separate-from-the-request ()
+  (roost-test--isolated
+   (roost-test--with-send-buffers
+    (let ((task (roost--cache-task "dev" (append '((mayOffer . t) (mayShowPages . t)) (roost-test--task)))))
+      (cl-letf (((symbol-function 'roost--pages-p) #'always)
+                ((symbol-function 'pop-to-buffer) #'set-buffer)
+                ((symbol-function 'roost--send-text) (lambda (&rest _) (ert-fail "Unexpected send"))))
+        (roost--send-draft task)
+        (insert "Keep my question")
+        (roost-show-me task)
+        (should (equal (buffer-string) "Keep my question"))
+        (narrow-to-region (point-max) (point-max))
+        (roost-show-me task)
+        (should (buffer-narrowed-p))
+        (widen)
+        (should (equal (buffer-string) "Keep my question"))
+        (erase-buffer)
+        (setq roost--notes (list (roost-test--note "n1" (roost--field task 'id)
+                                                   '(file . "a.py") '(text . "Review this"))))
+        (roost-show-me task)
+        (should-not (string-match-p "show_widget" (buffer-string)))
+        (should (equal (length (roost--task-notes task)) 1)))))))
+
+(ert-deftest roost-the-walkthrough-button-ends-the-line-on-what-changed ()
+  ;; The panel is narrow and short: the button takes no line of its own
+  ;; while it fits beside the summary.
+  (roost-test--isolated
+   (let ((task (append '((mayOffer . t) (mayShowPages . t) (live . t) (diff . "")) (roost-test--task)))
+         (text (lambda (task width)
+                 (with-temp-buffer
+                   (roost--insert-changes task width nil)
+                   (buffer-substring-no-properties (point-min) (point-max))))))
+     (cl-letf (((symbol-function 'roost--pages-p) #'always))
+       (should (string-match-p "^No changes yet +Walkthrough…$" (funcall text task 44)))
+       (should (string-match-p "^No changes yet\nWalkthrough…$" (funcall text task 24)))
+       (should-not (string-search "Walkthrough" (funcall text (cons '(mayShowPages) task) 44)))))))
