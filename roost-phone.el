@@ -59,8 +59,8 @@ Delete it, and turn `roost-phone-mode' off and on, to unpair every phone."
   :type 'file)
 
 (defcustom roost-phone-address nil
-  "Where your phone reaches `roost-phone-mode', as \"https://laptop.example.ts.net\".
-It is used for the pairing link only.  Nil means this machine's own
+  "Where your phone reaches `roost-phone-mode'.
+Such as \"https://laptop.example.ts.net\".  It is used for the pairing link only.  Nil means this machine's own
 address, for trying the pages in a browser here."
   :type '(choice (const :tag "This machine" nil) string))
 
@@ -450,7 +450,7 @@ and then longest waiting; what works, latest news first; and so the rest."
 ;;;; Catch me up
 
 (defun roost-phone--say (text &optional limit)
-  "TEXT, an agent's, as words to hear: no code, no links, LIMIT characters at most.
+  "TEXT, an agent's, as words to hear: no code or links, LIMIT characters at most.
 It ends at a sentence where it can."
   (let* ((limit (or limit 420))
          (text (replace-regexp-in-string "^[ \t]*\\(```+\\|~~~+\\)[^\0]*?\\(?:^[ \t]*\\1.*$\\|\\'\\)" " " (or text "")))
@@ -553,13 +553,15 @@ It ends at a sentence where it can."
       (cons task offer))))
 
 (defun roost-phone--offered-project (offered)
-  "The project OFFERED, a (TASK . OFFER), is for, as `roost-phone--projects' has it."
+  "The project OFFERED, a (TASK . OFFER), is for.
+It is written as `roost-phone--projects' has it."
   (abbreviate-file-name
    (directory-file-name (or (roost--offer-project (car offered) (cdr offered))
                             (roost--project-directory (car offered))))))
 
 (defun roost-phone--choices (legend name options)
-  "LEGEND and one choice among OPTIONS, strings, the first to begin with, sent as NAME."
+  "LEGEND and one choice among OPTIONS, strings, sent as NAME.
+The first is chosen to begin with."
   `(fieldset nil (legend nil ,legend)
              (div ((class . ,(format "seg by%d" (min 3 (length options)))))
                   ,(seq-map-indexed
@@ -607,7 +609,8 @@ It ends at a sentence where it can."
 ;;;; Doing things
 
 (defun roost-phone--param (params name pattern)
-  "The value of NAME in PARAMS, which must match PATTERN whole, or a `user-error'."
+  "The value of NAME in PARAMS, or a `user-error'.
+It must match PATTERN whole."
   (let ((value (or (cdr (assoc name params)) "")) (case-fold-search nil))
     (if (string-match-p (concat "\\`\\(?:" pattern "\\)\\'") value) value
       (user-error "The page sent no valid %s" name))))
@@ -782,7 +785,8 @@ task's host has answered."
       token)))
 
 (defun roost-phone--same-p (given)
-  "Whether GIVEN is the token.  How long it takes says nothing of where they differ."
+  "Whether GIVEN is the token.
+How long it takes says nothing of where they differ."
   (and (stringp given) roost-phone--token
        (equal (secure-hash 'sha256 (concat roost-phone--token given))
               (secure-hash 'sha256 (concat roost-phone--token roost-phone--token)))))
