@@ -21,7 +21,7 @@ you. Answer in the agent’s own terminal and review the changes in Magit.
 
 ## What this fork adds
 
-<img align="right" width="230" src="docs/images/phone-agents.png" alt="Roost on a phone: one agent asks to push a tag, two are ready and one is at work.">
+<img align="right" width="230" src="docs/images/phone-demo.gif" alt="Roost on a phone. A tap on a task opens what its agent said, “Show refunds apart” is typed and sent, and Catch me up reads aloud what waits.">
 
 - **[Roost on your phone](docs/phone.md).** See which agents wait for you, read
   what they said, answer them, start new ones, or have it all read aloud while

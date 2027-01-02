@@ -1,5 +1,8 @@
 # Screenshots and demos
 
+[Roost on a phone](phone.md), which this fork adds, has pictures and a
+[short film](images/phone-demo.gif) of its own. The rest is the original's.
+
 The first table shows live sessions in GUI Emacs on two small
 disposable projects: `ledger`, an expense-ledger CLI on this machine, and
 `notes`, a notes CLI on the host `dev`. Every agent was a real session in its
