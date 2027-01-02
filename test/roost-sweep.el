@@ -140,6 +140,16 @@ sweep would take a view that only aged for one a key changed.")
                  (instead . "A new column, or a marker on the category's name"))
                 ((id . "d4") (at . "2026-10-03T20:12:00+00:00") (decision . "Test each rule on its own")
                  (why . "A failure then names the rule"))))
+    ;; The latest reply asks for a choice, one still open as the agent works.
+    ("saying where it stands" (status . "background") (live . t) (activity . "Running tests")
+     (diff . "2 files +40 −6") (ahead . 1)
+     (files . ,(roost-sweep--files '("ledger.py" . committed) '("test_ledger.py" . committed)))
+     (standing (at . "2026-10-03T20:00:00+00:00")
+               (lines ("Goal" "Flag categories over budget in the monthly report.")
+                      ("Done" "The report compares totals in cents.")
+                      ("Just now" "Kept the CSV unchanged for other tools.")
+                      ("Next" "Test the exact budget limit.")
+                      ("Needs you" "Flag a category at its budget, or only past it?"))))
     ("ready, committed" (status . "ready") (live . t) (lastMessage . "Done. Tests pass.")
      (diff . "1 file +12 −3") (ahead . 2) (files . ,(roost-sweep--files '("report.py" . committed))))
     ;; Started with the primary checkout on a detached HEAD: no branch to merge into.
@@ -325,7 +335,7 @@ sweep would take a view that only aged for one a key changed.")
             (images ((id . "2c3d4e5f") (name . "before.png") (kind . "png"))
                     ((id . "3d4e5f6a") (name . "after.png") (kind . "png")))))
     ;; Or a page it wrote, named the same way.
-    ("shows a page" (status . "ready") (live . t)
+    ("shows a page" (status . "ready") (live . t) (mayOffer . t) (mayShowPages . t)
      (shown (id . "1b2c3d4e") (name . "what changed") (kind . "html") (at . "2026-10-03T19:58:00+00:00")))
     ;; Offered by the agent of the state named, and started by you.
     ("started from another task" (status . "running") (live . t) (parentState . "offers a task"))
@@ -773,13 +783,10 @@ their order: an image that fills the frame changes only those."
                     :clicks roost-sweep--shown-places
                     :goes (roost-sweep--task-goes roost-sweep--buffer-killed)
                     :keys (roost-enlarge-image roost-next-image roost-previous-image roost-quit-image))
-    ;; No key of a page's lets it fill the frame: it does where it took
-    ;; the place of an image that did, as the command alone has it here.
     (page :make roost-sweep--shown-make :render roost-sweep--shown-render :reads roost-sweep--shown-reads
           :layouts (beside none) :sized t :states ("shows a page")
           :goes (roost-sweep--task-goes roost-sweep--buffer-killed)
-          :also ((key [?z] . roost-enlarge-image))
-          :keys (roost-quit-image))
+          :keys (roost-enlarge-image roost-show-me roost-quit-image))
     ;; Why a task's work went as it did, and what you asked about it.
     (decisions :mode roost-decisions-mode :render roost-decisions-refresh
                :layouts (selected none other both) :setup roost-sweep--decisions-setup

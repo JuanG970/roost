@@ -35,6 +35,55 @@ happened in a section below:
 8. Narrow and widen the frame, and open a second one: the sidebar and panel
    follow.
 
+## A walkthrough from Claude Code — 2027-01-01
+
+Tried **Walkthrough…** with Claude Code 2.1.347 (Sonnet, auto mode) in a
+separate Emacs 32 on macOS. Its task had just added a Hann window to a small CT
+ramp filter.
+
+- The panel's button opened the draft. With a question typed above the request
+  and sent, a page came in under a minute. It led with the change and the
+  decision, had a slider for the cutoff, cited lines and output, and
+  corrected a figure from Claude's earlier reply.
+- **Ask…** on the page drafted a follow-up, and Claude showed a new page in the
+  same window. It called `show_widget` both times and never its Artifact tool,
+  which a hook would have refused. It changed no files for either page.
+- **Expand**, **Restore**, **Close** and the panel's Page line worked. Below the
+  terminal, in a frame of 175 columns, the slider's result was out of view
+  until expanded. At the right, the terminal kept 87 columns, and 85 with the
+  panel collapsed.
+- The slider was moved by mouse in a browser showing the same page file, not
+  in Emacs.
+- The panel then showed the latest prompt with Claude Code's
+  `<pasted_content …>` marker around it. Roost records it that way without
+  this feature too.
+
+Not tried: Codex, Pi, OpenCode, other models, a remote host.
+
+## Optional task briefs — 2026-12-31
+
+Tried the five-line format with Claude Code 2.1.347 and Codex CLI
+0.163.0 in disposable Roost tasks before making it opt-in. Both received
+it from their session hooks. In a replay of the final 44 replies, all
+40 ordinary replies had complete briefs. The four replies constrained
+to an integer or `ACK` left the previous brief marked as older. A brief
+can miss details. Both agents once omitted the decision about where to
+store drafts.
+
+To repeat the trial, set `roost-agent-brief` to t before creating the
+tasks. Tests covered all four combinations with `roost-agent-offers`,
+the launch settings for Pi and OpenCode and resuming a stopped task.
+In a separate graphical Emacs, the `task_brief` journey showed the
+fake agent's question beside its terminal with tools off. A reply
+without a brief left the question in view with a warning.
+
+Repeated the stale-save example in new live tasks with briefs on and
+tools off. Both Claude Code and Codex identified the unchecked revision
+and asked which policy to use. Codex needed a fresh session after the
+test profile accepted its hooks. The static scan passed for Codex and
+Pi. It could not identify 11 details of the installed Claude build.
+OpenCode was not installed.
+
 ## Pane dividers and reloading Roost — 2026-12-14
 
 - In a separate graphical Emacs 32.0.50 on macOS, loaded `121a58f`,

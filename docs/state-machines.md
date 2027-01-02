@@ -1085,6 +1085,24 @@ Invariants:
 | `permission` | poll: the asked command's `eval '…'` runs under the agent | unrelayed; `requestCommand` | `running`, `Approved` | request cleared | `list_tasks`, `approved_command_running` |
 | `starting` | creation failed after the worktree | | `failed`, or the record goes | | `abandon` |
 
+#### The last brief, with or without relayed reports
+
+At creation, `roost-agent-brief` sets `agentBrief` independently of
+`mayOffer`. Only true enables briefs. A missing field, including on older
+tasks, means off. Resume keeps the task's setting. When enabled, Claude
+and Codex receive the format as additional context at `SessionStart`.
+This hook returns no decision. Pi receives it through the extension and
+OpenCode through its launch configuration. All four adapters use the same
+rule on a reported reply (`last_words`, `update_hook`). This changes no
+status, notification or `updatedAt`.
+
+| From | Event | Effect on `standing` |
+| --- | --- | --- |
+| Any | Enabled and reply ends in all five labels in order | Replace `lines` and `at` before shortening `lastReply`. Clear `missed`. |
+| Present | Other reply text, including when disabled | Set `missed`. Keep the date and all five lines, including the question. |
+| Absent | Other reply text | Stay absent. |
+| Any | Prompt, status report, or event without reply text | Keep the brief unchanged. |
+
 #### Claude, unrelayed (`ClaudeAgent.observe`)
 
 | From | Event | Guard | To | `lastEvent` | Effect |
@@ -1106,9 +1124,9 @@ Invariants:
 | not `permission` | `PostToolUseFailure`, `SubagentStop` | | unchanged | unchanged | nothing at all |
 | any | `PermissionRequest` | | `permission` | same | `request`, `requestCommand` |
 | `permission` | `Stop`, `UserPromptSubmit` | a subagent's request, or overlapping ones with `beside`; the `Stop` leaves work or doesn't say, the prompt is Claude's own | unchanged | unchanged | [A task's request](#a-tasks-request), I6 |
-| any | `Stop` | `background_tasks` or `session_crons` | `background` | `Stop` | `lastReply` |
-| any | `Stop` | else | `ready` | `Stop` | `lastReply` |
-| any | `StopFailure` | | `failed` | same | `error`, `lastReply` |
+| any | `Stop` | `background_tasks` or `session_crons` | `background` | `Stop` | `lastReply`, `standing` |
+| any | `Stop` | else | `ready` | `Stop` | `lastReply`, `standing` |
+| any | `StopFailure` | | `failed` | same | `error`, `lastReply`, `standing` |
 | any | `Notification` | `permission_prompt`, `worker_permission_prompt`, `agent_needs_input`, `elicitation_dialog`, `elicitation_url_dialog` | `permission` | `Notification` | names the request if none was |
 | `starting`, `running` | `Notification` | `idle_prompt` | `ready` | `Notification` | |
 | others | `Notification` | `idle_prompt` | unchanged | | |
@@ -1160,7 +1178,7 @@ agent. No `Notification`; no `background`; `error` isn't reset by hooks.
 | any | `UserPromptSubmit` | `running` | same | |
 | any | `PreToolUse`, `PostToolUse` | `running` | same | from `permission`, as Claude's above |
 | any | `PermissionRequest` | `permission` | same | |
-| any | `Stop` | `ready` | `Stop` | `lastReply` |
+| any | `Stop` | `ready` | `Stop` | `lastReply`, `standing` |
 | any | `Stop`, its turn's rollout holding a `<proposed_plan>` block that `last_assistant_message` leaves out | `permission` | `Plan` | `request` "Asks whether to implement its plan"; `lastReply` is the reply and the plan (`plan_asked_about`) |
 | any | `Interrupt` | `ready` | `Interrupt` | Esc, or a declined request |
 
@@ -1184,8 +1202,8 @@ keeps the block, and no menu opens. "Yes, implement this plan" is a
 | any | `session_start` | | `ready` | `session_start`; `lastReply` None |
 | any | `prompt` | not `source=extension` | unchanged | unchanged; `lastPrompt`, `lastReply` None |
 | any | `agent_start` | | `running` | `agent_start` |
-| any | `agent_end` | `pending` | `background` | `Stop`; `lastReply` its `reply`, else None |
-| any | `agent_end` | else | `ready` | `Stop`; `lastReply` its `reply`, else None |
+| any | `agent_end` | `pending` | `background` | `Stop`, `lastReply` from `reply` or None, `standing` |
+| any | `agent_end` | else | `ready` | `Stop`, `lastReply` from `reply` or None, `standing` |
 | any | `agent_settled` | `aborted` | `ready` | `Interrupt` |
 | any | `agent_settled` | else | unchanged | |
 | `running`, `background` | `ui_prompt_start` | | `permission` | `ui_prompt_start` |
@@ -1211,6 +1229,7 @@ No event for a failed agent, so a turn's API error reads `ready` unrelayed.
 | others | `replied` | | unchanged | |
 | any | `prompt` | | unchanged | unchanged |
 
+An idle event with a `reply` updates `lastReply` and `standing`.
 [The extensions' report chains](#the-extensions-report-chains) says what its
 plugin folds into these.
 
@@ -1963,6 +1982,10 @@ What Emacs believes of each task, and how a reply merges into it.
 Invariants:
 - I1. A reply read before a task went doesn't bring it back (`roost--cache-reply`, `roost--went-p`; lists by I3 of Host refresh). Checked for `inspect`, `roost--act`, the turn reply, `roost--compose-listed`, and create's reply, of a task a list showed and that went before it came (`roost--went`).
 - I2. No reply rolls a task back: older `updatedAt` keeps the old record with the reply's measurements (`roost--newer-events`). What changes with no event of the agent's has a clock of its own, and a reply with an older one keeps what Emacs has of it: the name (`renamedAt`, `roost--newer-name`), the look (`roost--newer-look`), the offers (`offersAt`, `roost--newer-offers`), the branch it starts from and merges into (`retargetedAt`, `roost--newer-branch`), a pull request left to its agent (`prLeftAt`, `roost--newer-left`), its agent's decision notes and plan (`decisionsAt`, `roost--newer-decisions`: notes only accrue) and the image or page it shows (`shown.at`, `roost--newer-shown`: only the next one shown takes `shown` out of a record, so a reply with none is the older). Not `eventAt`, which the agent's events move, once a minute at most, where `updatedAt` stays, as with its reports relayed: a reply may take the record's back, but only `roost--quiet-p` reads it, through `roost--quiet-notes`, which keeps the latest.
+  A brief has its own clock too. `roost--newer-standing` takes the later
+  `standing.at` regardless of `updatedAt`. On equal dates a `missed`
+  marker wins. `CachedBrief` checks this ordering as `NoStandingRollback`
+  for any sequence of records that reaches the cache.
 - I3. A reply saying the task went always counts. It would not if its `updatedAt` were older, but `retire`, `discard` and `forget` all stamp `now()` last.
 - I4. String order of `updatedAt` is time order, and of the other clocks. `now()` is UTC isoformat; `+` sorts before `.`, so a whole second sorts first. True while the host's clock doesn't step back.
 
@@ -3094,6 +3117,8 @@ Invariants:
 
 | From | Event | Guard | To | Effect | Code |
 |---|---|---|---|---|---|
+| Absent or empty | Walkthrough | live agent with pages, graphical xwidgets | Editing | prepare a request or open pending review notes separately | `roost-show-me` |
+| Editing, Failed, Sending | Walkthrough | draft has text, is narrowed or is sending | same | show the existing draft unchanged | `roost-show-me` |
 | Absent | `roost--send-draft` | | Editing | notes follow | `roost--send-draft` |
 | Editing | `roost--send-draft` | | Editing | `roost--send-task` taken up again, new notes added | `roost--send-draft` |
 | Sending | `roost--send-draft` | | Sending | note cleared, text added, which then stays | `roost--send-draft` |
@@ -3345,8 +3370,12 @@ Invariants:
 - I7. Roost resizes an image's window only while it is as Roost left it, beside
   its terminal: one you resized, and one that fills the frame, stay as they are
   (`roost-shown-fit`, `roost--refit-shown`). The terminal keeps half its space.
-  A page, and an image this Emacs can't measure, get four tenths of what the
-  window and its terminal have, in a window made for one and in one resized.
+  A new page gets up to four tenths of the width beside a terminal of
+  at least 80 usable columns. A docked task panel with a brief, or while
+  its agent works on a first one, keeps its space. Otherwise it can
+  yield to a page and return when there is room again. With less space the page gets four
+  tenths of the height below the terminal. An image this Emacs can't
+  measure gets four tenths of the width or height as before.
 - I8. An image that fills the frame has a way back to the windows as they were,
   by a click or `q`, and to where you were (the window's `roost-shown-back`,
   `roost-enlarge-image`). The windows come back too when it goes: with its
@@ -3370,17 +3399,19 @@ Invariants:
 | Shown, not taken up | a list or reply names it | task known to this Emacs, or its host listed before | On screen or Waiting | `shown` requested; beside the terminal if on screen | `roost--note-shown`, `roost--take-shown` |
 | Shown, not taken up | a list names it | task new to this Emacs, in its host's first list | Closed | noted, not fetched | `roost--note-shown` |
 | Waiting | you open the task | | On screen | beside its terminal | `roost--show-waiting` |
+| On screen, Being written | page finishes loading | current web view | same | start one timer for button requests, outside the host reply | `roost--page-event`, `roost--ask-page` |
 | On screen | another task's terminal takes the frame, or a view of another task without one | | Waiting | its window deleted | `roost--put-away-shown` |
 | On screen | the next image or page comes | its window as Roost left it | On screen | window resized for it, on the side it is on: four tenths for a page | `roost--refit-shown` |
-| On screen | a click on it, `z` | | Filling the frame | the windows as they were kept; other windows but the sides' deleted | `roost-enlarge-image` |
+| On screen | click an image, **Expand** a page or press `z` | | Filling the frame | the windows as they were kept, with the same web view for a page | `roost-enlarge-image` |
+| On screen, Filling the frame | **Ask…** or `a` on a page | the page's task still has a live agent with pages | same | open its draft, preserving an existing draft or pending notes, send nothing | `roost-show-me` |
 | On screen, several together | a click on one, `RET`, `z` | | Filling the frame, that one alone | the windows as they were kept | `roost-enlarge-image` |
 | Filling the frame, one of several | `n`, `p`, the arrows above it | | Filling the frame, the next or the one before | | `roost-next-image`, `roost-previous-image` |
 | Filling the frame, one of several | a click on it, `z`, `q` | | On screen, several together | the windows put back | `roost-enlarge-image`, `roost-quit-image` |
 | Filling the frame | another task's terminal takes its window | | Waiting | the way back dropped | `roost--put-away-shown` |
 | Filling the frame | a view of another task takes the frame without a terminal | | Waiting | the windows put back, its own deleted | `roost--take-frame` |
 | Filling the frame | you kill its buffer | | None | the windows put back, its own deleted | `roost--shown-killed` |
-| Filling the frame | a click on it, `z`, `q` | | On screen | the windows put back | `roost-enlarge-image`, `roost-quit-image` |
-| On screen | `q` | | Closed | | `roost-quit-image` |
+| Filling the frame | click an image, **Restore** a page, `z`, `q` | | On screen | the windows put back | `roost-enlarge-image`, `roost-quit-image` |
+| On screen | **Close** on a page or `q` | | Closed | panel returns where it fits | `roost-quit-image`, `roost--sync-side-windows` |
 | Closed, Waiting | the panel's Image line, `roost-show-image` | you stayed | On screen | fetched again, beside the window you are in | `roost-show-image` |
 | any | task retired, discarded, forgotten or gone from a list | | None | copy, buffer and both tables' entries go, and what it kept of a page it was writing; the windows one that filled the frame took are put back | `Store.remove`, `roost--forget-shown`, `roost--shown-killed` |
 | any | Pi's model starts a `show_widget` call | a Pi task on this machine, known to this Emacs, which has a web view and watches | Being written | its buffer shows the page so far: beside the terminal if on screen, waiting otherwise | `roost--read-live`, `roost--take-live` |
