@@ -42,3 +42,26 @@ jobs:
       - name: Pictures in the log, for now
         if: always() && matrix.emacs-version == '30.1'
         run: for f in shots/*.png; do echo "PNG-BEGIN $(basename "$f")"; base64 -w 4000 "$f"; echo "PNG-END"; done
+
+  # The README's install steps, followed in an empty home, with this commit in
+  # place of the address they name.
+  readme:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
+      - uses: purcell/setup-emacs@34c6ded44899fd1bf74d2889558befd1750e61a7
+        with:
+          version: '30.1'
+      - run: |
+          git switch -C main
+          export HOME="$(mktemp -d)"
+          git config --global url."file://$GITHUB_WORKSPACE".insteadOf https://github.com/JuanG970/roost
+          emacs -Q --batch -l test/readme-install.el
