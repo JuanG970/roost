@@ -762,7 +762,7 @@ task's host has answered."
     (unless (file-exists-p file)
       (let ((token (with-temp-buffer
                      (set-buffer-multibyte nil)
-                     (insert-file-contents-literally "/dev/urandom" nil 0 32)
+                     (insert-file-contents-literally "/dev/urandom" nil nil 32)
                      (secure-hash 'sha256 (current-buffer)))))
         (make-directory (file-name-directory file) t)
         (with-file-modes #o600
