@@ -231,7 +231,7 @@ def use(run, say):
     page = phone.page(tasks["chart"])
     phone.press(tasks["chart"], "/seen")
     page = phone.page("/")
-    assert "chart-spending" in page.split("Everything else")[1]
+    assert "chart-spending" in page.split("Everything else")[-1], text_of(page)
     say("One you marked as seen waits no more")
     errors = [line for line in (run.work / "emacs.log").read_text().splitlines()
               if re.search(r"^(Error|error in process|Roost phone:)", line)]

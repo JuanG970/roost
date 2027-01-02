@@ -6,6 +6,6 @@
     <path d="M256 322c0-72 34-130 82-130s82 58 82 130z" fill="#f0c46c"/>
     <circle cx="216" cy="276" r="9" fill="#14161a"/>
     <circle cx="368" cy="244" r="11" fill="#14161a"/>
-    <path d="M252 268l26 12-26 12z" fill="#f2f1ee"/>
+    <path d="M252 268l26 12-26 12zM414 238l32 14-28 14z" fill="#f2f1ee"/>
   </g>
 </svg>

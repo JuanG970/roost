@@ -39,3 +39,6 @@ jobs:
         with:
           name: phone-pages
           path: shots
+      - name: Pictures in the log, for now
+        if: always() && matrix.emacs-version == '30.1'
+        run: for f in shots/*.png; do echo "PNG-BEGIN $(basename "$f")"; base64 -w 4000 "$f"; echo "PNG-END"; done

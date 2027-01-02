@@ -1,7 +1,10 @@
 # Roost
 
-[![CI](https://github.com/csheaff/roost/actions/workflows/ci.yml/badge.svg)](https://github.com/csheaff/roost/actions/workflows/ci.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/csheaff/roost/badge)](https://scorecard.dev/viewer/?uri=github.com/csheaff/roost)
+[![CI](https://github.com/JuanG970/roost/actions/workflows/ci.yml/badge.svg)](https://github.com/JuanG970/roost/actions/workflows/ci.yml)
+[![Phone](https://github.com/JuanG970/roost/actions/workflows/phone.yml/badge.svg)](https://github.com/JuanG970/roost/actions/workflows/phone.yml)
+
+*A fork of [csheaff/roost](https://github.com/csheaff/roost), whose author made
+nearly all of what you see here. [What this fork adds](#what-this-fork-adds).*
 
 **Run coding agents side by side in Emacs.** Give each task its own Git branch,
 worktree and tmux terminal, locally or over SSH. The sidebar shows who needs
@@ -15,6 +18,29 @@ you. Answer in the agent’s own terminal and review the changes in Magit.
 *Illustrative GNU Emacs workspace with optional [Bezel](https://github.com/csheaff/emacs-bezel) styling.
 `notes` is on the sample SSH host `dev`. `ledger` and `trails` are local.
 [See the same task without Bezel](#roost-without-bezel).*
+
+## What this fork adds
+
+<img align="right" width="230" src="docs/images/phone-agents.png" alt="Roost on a phone: one agent asks to push a tag, two are ready and one is at work.">
+
+- **[Roost on your phone](docs/phone.md).** See which agents wait for you, read
+  what they said, answer them, start new ones, or have it all read aloud while
+  you walk. It is plain Emacs Lisp with no package to install, and your own
+  computer serves it. Try it in a browser with stand-in agents:
+  `make phone-try PHONE_FLAGS=--keep`.
+- **Model and effort in the draft.** Choose Claude's model and effort for one
+  task as you write its prompt.
+- **More from Org.** An Org entry can give a task its branches, agent and prompt.
+- **Two accounts of one agent.** An `env` in front of an agent's command is
+  followed in search, the conversation view and the setup check.
+- **Fixes:** the note box keeps the keyboard on Wayland (pgtk), other frames stay
+  still while you type in the minibuffer, and Roost compiles on an Emacs without
+  a window system.
+
+[How far the fork is from the original](docs/fork.md) lists every change, and how
+the two are kept together. For Roost without these, use the original.
+
+<br clear="right">
 
 ## One task, start to finish
 
@@ -59,7 +85,7 @@ In Emacs 30 with MELPA configured, add this to your init file.
   :vc (:url "https://github.com/dakra/ghostel-tmux" :rev :newest))
 
 (use-package roost
-  :vc (:url "https://github.com/csheaff/roost" :rev :newest)
+  :vc (:url "https://github.com/JuanG970/roost" :rev :newest)
   :demand t
   :bind ("C-c r" . roost-dispatch)
   :config
@@ -84,6 +110,6 @@ dashboard and task panel side by side](docs/demo.md#roost-with-and-without-bezel
   <img src="docs/images/workspace-plain-light.png" alt="Roost without Bezel. The same local and remote projects, spending chart, refund question and pull request checks.">
 </picture>
 
-[Manual](docs/manual.md) · [Screenshots and demos](docs/demo.md) ·
+[Manual](docs/manual.md) · [Phone](docs/phone.md) · [Screenshots and demos](docs/demo.md) ·
 [Changes](CHANGELOG.md) · [Roadmap](docs/roadmap.md) ·
-[Orca comparison](docs/orca-comparison.md) · GPL-3.0-or-later
+[Orca comparison](docs/orca-comparison.md) · GPL-3.0-or-later, as the original

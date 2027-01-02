@@ -757,7 +757,7 @@ task's host has answered."
 
 (defconst roost-phone--assets
   '(("/app.css" . "text/css; charset=utf-8") ("/app.js" . "text/javascript; charset=utf-8")
-    ("/icon.svg" . "image/svg+xml") ("/app.webmanifest" . "application/manifest+json"))
+    ("/icon.svg" . "image/svg+xml") ("/icon.png" . "image/png") ("/app.webmanifest" . "application/manifest+json"))
   "The files of the app, which hold nothing of yours, and their types.")
 
 (defun roost-phone--asset (path)
@@ -861,6 +861,7 @@ A request is a plist of :method, :path, :params and :headers, or
            (title nil ,(plist-get page :title) " · Roost")
            (link ((rel . "stylesheet") (href . ,(roost-phone--uri "/app.css"))))
            (link ((rel . "icon") (href . ,(roost-phone--uri "/icon.svg"))))
+           (link ((rel . "apple-touch-icon") (href . ,(roost-phone--uri "/icon.png"))))
            (link ((rel . "manifest") (href . ,(roost-phone--uri "/app.webmanifest"))))
            (script ((src . ,(roost-phone--uri "/app.js")) (defer . t)))))
    ;; The body holds the page, which is HTML already.
