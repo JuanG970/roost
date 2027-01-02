@@ -211,6 +211,14 @@ for line in lines():
         else:
             event("Stop")
         status("done")
+    elif line.strip() == "Check for lost edits":
+        said = ("Two writers can overwrite each other.\n\nGoal: Prevent lost edits\n"
+                "Done: Reproduced the overwrite\nJust now: Found a missing check\n"
+                "Next: Test the chosen policy\nNeeds you: Reject the save or keep both?")
+        print(said, flush=True)
+        record("assistant", said)
+        event("Stop", last_assistant_message=said)
+        status("done")
     elif line.startswith("offer "):
         # Offer a task of its own, which waits in Roost for you.
         event("PreToolUse", tool_name="mcp__roost__propose_task")
@@ -264,6 +272,9 @@ for line in lines():
         said = call("show_widget", title=name, widget_code=code)
         event("PostToolUse", tool_name="mcp__roost__show_widget")
         print("SHOWED " + said, flush=True)
+        if name == "seat plan":
+            said += ("\n\nGoal: Seat the guests\nDone: Drew the plan\nJust now: Made the rows adjustable"
+                     "\nNext: Place the tables\nNeeds you: Round tables or long ones?")
         record("assistant", said)
         event("Stop", last_assistant_message=said)
         status("done")

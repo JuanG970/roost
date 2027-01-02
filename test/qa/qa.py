@@ -20,6 +20,7 @@ by --latency seconds.  Replies then come as late as a remote host's do.
 """
 
 import argparse
+import contextlib
 import datetime
 import html
 import importlib.util
@@ -549,6 +550,24 @@ class Run:
             return None
         return name
 
+    @contextlib.contextmanager
+    def page_uncovered(self):
+        """Keep a page on screen clear of other programs' windows meanwhile.
+        On macOS, WebKit can stop drawing a page that others cover, as your
+        own windows cover this Emacs: a capture shows it blank, and it isn't
+        told its size changed. This takes no focus from you."""
+        page = sys.platform == "darwin" and self.emacs.eval(
+            "(and (seq-some (lambda (window) (with-current-buffer (window-buffer window)"
+            " (derived-mode-p 'roost-shown-page-mode))) (window-list))"
+            " (progn (set-frame-parameter nil 'z-group 'above) t))") == "t"
+        try:
+            if page:
+                time.sleep(1)
+            yield
+        finally:
+            if page:
+                self.emacs.eval("(progn (set-frame-parameter nil 'z-group nil) t)")
+
     def shot(self):
         """Capture the frame, on macOS or under X; return the file's name, or None."""
         if self.args.no_shots:
@@ -573,8 +592,9 @@ class Run:
             return None
         self.shots += 1
         name = "%s/%02d.png" % (self.name, self.shots)
-        subprocess.run(["screencapture", "-x", "-o", "-l", windows[0][0], str(self.out / name)],
-                       capture_output=True)
+        with self.page_uncovered():
+            subprocess.run(["screencapture", "-x", "-o", "-l", windows[0][0], str(self.out / name)],
+                           capture_output=True)
         if not (self.out / name).exists():
             self.notes.add("Some screenshots failed: macOS may need to let this terminal record the screen")
             return None
@@ -4369,6 +4389,9 @@ def read_conversation(qa, repo):
         ("it is the window you are in", lambda s: reading(s)["selected"]),
         ("the panel still shows beside it", lambda s: qa.window(s, "roost-task-info-mode")),
         ("the panel offers the way back", lambda s: "V Back" in qa.window(s, "roost-task-info-mode")["text"]),
+        ("the transcript has no page controls", lambda s: qa.emacs.eval(
+            "(with-current-buffer %s (and (not (eq (key-binding \"z\") 'roost-enlarge-image)) "
+            "(not (equal header-line-format '(:eval (roost--page-header))))))" % lisp(name)) == "t"),
         ("what you sent reads in it" if not web else "a web view draws it",
          lambda s: ("read the ledger report" in reading(s)["text"]) if not web
          else qa.emacs.eval("(with-current-buffer %s (and (roost--page-view) t))" % lisp(name)) == "t")])
@@ -4386,6 +4409,44 @@ def read_conversation(qa, repo):
         ("you are in the terminal", lambda s: selected_terminal(s) is not None)])
 
 
+@journey("An optional task brief")
+def task_brief(qa, repo):
+    """Read the last complete brief beside the terminal, even after a
+    short reply that omits it. No tools or web view needed."""
+    before = qa.emacs.eval("(list roost-agent-brief roost-agent-offers)")
+    try:
+        qa.emacs.eval("(setq roost-agent-brief t roost-agent-offers nil)")
+        task = start_task(qa, "Check for lost edits")
+    finally:
+        qa.emacs.eval("(setq roost-agent-brief (car '%s) roost-agent-offers (cadr '%s))" % (before, before))
+    open_task(qa, task)
+
+    def panel(screen):
+        return (qa.window(screen, "roost-task-info-mode") or {}).get("text", "")
+
+    question = "Reject the save or keep both?"
+    qa.wait("the agent's brief", lambda s: question in panel(s))
+    qa.step("The panel shows the agent's open question", expect=[
+        ("the latest brief", lambda s: "Where it stands" in panel(s) and "Prevent lost edits" in panel(s)),
+        ("the question", lambda s: question in panel(s)),
+        ("still in the terminal", lambda s: selected_terminal(s) is not None)])
+    qa.type("Thanks\r")
+    qa.wait("the reply without a brief", lambda s: "No summary in the latest reply" in panel(s))
+    qa.step("A reply without a brief leaves the question in view", expect=[
+        ("the earlier question", lambda s: question in panel(s)),
+        ("marked as older", lambda s: "No summary in the latest reply" in panel(s))])
+
+
+def shown_panel_text(qa, screen, name):
+    """The panel may have given its place to the page in NAME."""
+    panel = qa.window(screen, "roost-task-info-mode")
+    if panel:
+        return panel["text"]
+    return qa.emacs.json(
+        "(let ((task (gethash (buffer-local-value 'roost--shown-task (get-buffer %s)) roost--tasks)))"
+        " (with-current-buffer (roost--task-info-buffer task) (json-encode (buffer-string))))" % lisp(name))
+
+
 @journey("A page an agent shows")
 def show_page(qa, repo):
     """An agent shows a page it wrote, which opens beside its terminal as
@@ -4395,31 +4456,41 @@ def show_page(qa, repo):
     if qa.emacs.eval("(and (roost--pages-p) t)") != "t":
         qa.notes.add("This Emacs has no web view (xwidgets), so the page journey was not taken")
         return
-    qa.emacs.eval("(setq roost-agent-offers t roost-agent-pages t)")
-    task = new_task(qa, "page seat plan")
+    qa.emacs.eval("(setq roost-agent-offers t roost-agent-pages t roost-agent-brief t)")
+    try:
+        task = new_task(qa, "page seat plan")
+    finally:
+        qa.emacs.eval("(setq roost-agent-brief nil)")
     qa.status(task, "ready", "idle")
     open_task(qa, task)
     name = "*roost image: %s*" % task
     page = lambda s: next((w for w in s["windows"] if w["mode"] == "roost-shown-page-mode"), None)
     view = "(with-current-buffer %s (roost--page-view))" % lisp(name)
+    def brief(screen):
+        panel = qa.window(screen, "roost-task-info-mode")
+        return panel and "Where it stands" in panel["text"] and "Round tables or long ones?" in panel["text"]
+
     qa.wait("the page", page, timeout=30)
+    qa.wait("the brief beside the page", brief)
     qa.step("The agent shows a page, which opens beside its terminal", expect=[
         ("the page has a window of its own", lambda s: page(s)["buffer"] == name),
         ("a web view draws it", lambda s: qa.emacs.eval("(and %s t)" % view) == "t"),
         ("you stay in the terminal", lambda s: selected_terminal(s) is not None),
         ("the agent says it showed it", lambda s: "SHOWED Shown." in selected_terminal(s)["text"]),
-        ("the panel names it", lambda s: "Page   seat plan" in qa.window(s, "roost-task-info-mode")["text"]),
+        ("the panel names it", lambda s: "Page   seat plan" in shown_panel_text(qa, s, name)),
+        ("the decision stays beside the terminal", brief),
         ("no draft is open", lambda s: not qa.window(s, "roost-send-mode"))])
 
     # Its button, which the page presses itself once its width changes.
     time.sleep(3)
     width = int(qa.emacs.eval("(frame-width)"))
     draft = lambda s: qa.window(s, "roost-send-mode") or {}
-    for narrower in (8, 0, 8, 0):
-        qa.emacs.eval("(progn (set-frame-width nil %d) t)" % (width - narrower))
-        qa.settle(1.2)
-        if "Explain the seat plan" in draft(qa.screen()).get("text", ""):
-            break
+    with qa.page_uncovered():
+        for narrower in (8, 0, 8, 0):
+            qa.emacs.eval("(progn (set-frame-width nil %d) t)" % (width - narrower))
+            qa.settle(1.2)
+            if "Explain the seat plan" in draft(qa.screen()).get("text", ""):
+                break
     qa.emacs.eval("(progn (set-frame-width nil %d) t)" % width)
     qa.wait("the draft", lambda s: "Explain the seat plan" in draft(s).get("text", ""), timeout=20)
     qa.step("The page's button asks, and its words come to a draft", expect=[
@@ -4433,20 +4504,51 @@ def show_page(qa, repo):
 
     # Asked for again while it shows, it is the same view, as you left it.
     qa.emacs.eval("(progn (setq qa-page-view %s) t)" % view)
-    if qa.emacs.eval("(qa-click-text \"seat plan\" \"roost-task-info-mode\")") != "t":
+    if not qa.window(qa.screen(), "roost-task-info-mode"):
+        qa.emacs.eval("(progn (roost-show-image (gethash (buffer-local-value 'roost--shown-task "
+                      "(get-buffer %s)) roost--tasks)) t)" % lisp(name))
+    elif qa.emacs.eval("(qa-click-text \"seat plan\" \"roost-task-info-mode\")") != "t":
         raise Stuck("No seat plan in the panel to click")
     qa.settle(1.5)
     qa.step("Asked for again, the page is left as you have it", expect=[
         ("it is the same view", lambda s: qa.emacs.eval("(and (eq qa-page-view %s) t)" % view) == "t"),
         ("in one window", lambda s: len([w for w in s["windows"] if w["buffer"] == name]) == 1)])
 
-    qa.emacs.eval("(quit-window nil (get-buffer-window %s))" % lisp(name))
-    qa.wait("the page closed", lambda s: not page(s))
+    qa.emacs.eval("(progn (select-window (get-buffer-window %s)) t)" % lisp(name))
+    qa.keys("z")
+    qa.wait("the expanded page", lambda s: page(s) and not terminals(s))
+    qa.step("Expand a page without reloading it", expect=[
+        ("the brief is still there", brief),
+        ("the same web view", lambda s: qa.emacs.eval("(and (eq qa-page-view %s) t)" % view) == "t")])
+    qa.keys("q")
+    qa.wait("the terminal and page", lambda s: page(s) and terminals(s))
+    for key in ("a", "C-c ? W"):
+        if key == "a":
+            qa.emacs.eval("(progn (select-window (get-buffer-window %s)) t)" % lisp(name))
+        else:
+            qa.emacs.eval("(progn (select-window (roost--task-terminal-window "
+                          "(gethash (buffer-local-value 'roost--shown-task (get-buffer %s)) roost--tasks))) t)"
+                          % lisp(name))
+        qa.keys(key)
+        qa.wait("the walkthrough draft", lambda s: "show_widget" in draft(s).get("text", ""))
+        qa.step("Draft a walkthrough with " + key, expect=[
+            ("the task owns the draft", lambda s: draft(s)["buffer"] == "*roost send: %s*" % task),
+            ("the prompt stays unsent", lambda s: not any("PROMPT Explain this task" in w["text"]
+                                                          for w in terminals(s)))])
+        qa.keys("C-c C-k")
+        qa.wait("whether to discard the request", lambda s: (s["prompt"] or "").startswith("Discard this prompt"))
+        qa.type("y")
+        qa.wait("the draft closed", lambda s: not qa.window(s, "roost-send-mode"))
+
+    qa.emacs.eval("(progn (select-window (get-buffer-window %s)) t)" % lisp(name))
+    qa.keys("q")
+    qa.wait("the panel back after closing the page", lambda s: not page(s) and qa.window(s, "roost-task-info-mode"))
     if qa.emacs.eval("(qa-click-text \"seat plan\" \"roost-task-info-mode\")") != "t":
         raise Stuck("No seat plan in the panel to click")
     qa.settle()
     qa.wait("the page again", page, timeout=30)
     qa.step("Closed, the panel's line brings it back", expect=[
+        ("the decision is still in the panel", brief),
         ("the page shows again", lambda s: page(s)["buffer"] == name),
         ("the terminal is still on screen", lambda s: any(w.get("terminal") for w in s["windows"]))])
 
@@ -4456,11 +4558,14 @@ def show_page(qa, repo):
     qa.type("show ../chart.png\r")
     image = lambda s: next((w for w in s["windows"] if w["mode"] == "image-mode"), None)
     qa.wait("the image", image, timeout=30)
+    qa.wait("the reply without a brief", lambda s: "No summary in the latest reply." in
+            shown_panel_text(qa, s, name))
     qa.step("An image the agent shows next takes the page's place", expect=[
+        ("the intervening prompt did not answer the question", brief),
         ("the image is in the page's buffer", lambda s: image(s)["buffer"] == name),
         ("no page shows", lambda s: not page(s)),
         ("its web view is gone", lambda s: qa.emacs.eval("(and %s t)" % view) != "t"),
-        ("the panel names the image", lambda s: "Image  chart.png" in qa.window(s, "roost-task-info-mode")["text"])])
+        ("the panel names the image", lambda s: "Image  chart.png" in shown_panel_text(qa, s, name))])
 
 
 @journey("A page as its agent writes it")
@@ -4522,7 +4627,7 @@ def page_as_written(qa, repo):
         ("a web view draws it", lambda s: qa.emacs.eval("(and %s t)" % view) == "t"),
         ("it holds what is written so far", lambda s: so_far() == [40, False]),
         ("you stay in the terminal", lambda s: selected_terminal(s) is not None),
-        ("the agent has shown nothing yet", lambda s: "Page   seat plan" not in qa.window(s, "roost-task-info-mode")["text"])])
+        ("the agent has shown nothing yet", lambda s: "Page   seat plan" not in shown_panel_text(qa, s, name))])
 
     qa.emacs.eval("(progn (setq qa-page-view %s) t)" % view)
     middle = code.index("<script>")
@@ -4547,7 +4652,7 @@ def page_as_written(qa, repo):
     qa.keys("C-c r e")
     qa.wait("the prompt", lambda s: s["prompt"])
     qa.type("page seat plan\r")
-    qa.wait("the panel to name the page", lambda s: "Page   seat plan" in qa.window(s, "roost-task-info-mode")["text"],
+    qa.wait("the panel to name the page", lambda s: "Page   seat plan" in shown_panel_text(qa, s, name),
             timeout=30)
     deadline = time.monotonic() + 15
     while so_far() is not None:
@@ -4566,7 +4671,7 @@ JOURNEYS = [sweep, answer, next_waiting, fold, resize, merge, review, notes, sin
             walk_away,
             frames, draft_frames, org, drafts, model_and_effort, draft_fields, by_clicks, conversation, clicks, overlap, region, tabs,
             own_workspace,
-            forget, rename, fork, offer, left_pull_request, show, read_conversation, show_page, page_as_written, other_branch, switched_branch, merged, large, pull_request, merge_request, exits,
+            forget, rename, fork, offer, left_pull_request, show, read_conversation, task_brief, show_page, page_as_written, other_branch, switched_branch, merged, large, pull_request, merge_request, exits,
             include, slow_create,
             unreachable,
             doctor,

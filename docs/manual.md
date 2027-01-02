@@ -6,6 +6,7 @@ day of work, every command and option, and how Roost works.
 
 - [Install](#install), and [fitting your setup](#fitting-your-setup)
 - [A day with Roost](#a-day-with-roost), and [what a task says](#what-a-task-says)
+- [Walkthroughs](#walkthroughs), an example you can change
 - [Commands](#commands)
 - [Configuration](#configuration), and [where a task's skills come from](#where-a-tasks-skills-come-from)
 - [How it works](#how-it-works), and [security](#security)
@@ -397,6 +398,39 @@ is written (LM Studio sends it whole, and the page then fills in at once).
 Other agents' pages, and a Pi task's on another host, show once they are
 whole.
 
+<a id="where-it-stands"></a>
+
+**See where a task stands.** Use `(setopt roost-agent-brief t)` after
+loading Roost and start a new task. The option is off by default.
+When the agent sends its first complete brief, **Where it stands**
+appears in the task panel beside the terminal. It gives the agent's
+account of the last completed turn and says how old it is. The activity
+above it tells you what is happening now. For example, after two people
+tried to save different drafts of the same note, you might see this.
+
+```text
+Goal: Prevent lost edits.
+Done: Reproduced the two-writer overwrite.
+Just now: The server ignores the starting revision.
+Next: Test the chosen policy.
+Needs you: Reject stale saves or keep both drafts?
+```
+
+An open question stands out. Sending a prompt leaves it in place until
+the agent updates the brief or says it needs nothing. A reply without a
+complete brief leaves the previous one dated and marked as older.
+The agent can be mistaken. Check its work before merging.
+
+Roost asks for all five lines automatically, aiming for about five
+words each. Decisions, constraints and test results can take more room.
+Each brief replaces the previous one. The extra lines cost tokens in the
+same reply. Reading them, switching tasks and refreshing the panel make
+no model calls. Ask for another format whenever you need one.
+
+To stop requesting briefs for new tasks, set `roost-agent-brief` to nil.
+Each task keeps the setting it started with, even on resume. Roost
+leaves the agent's global settings alone.
+
 **Remember why a task went as it did.** Coming back to a task, you may not
 recall what it set out to do, or why it chose one way over another. Its
 agent notes a choice as it makes one: what it chose and roughly how, why,
@@ -578,6 +612,41 @@ knows nothing of pull requests, and `P` says so before pushing: merge with
 
 What each task's row, panel and notification say is in
 [What a task says](#what-a-task-says).
+
+## Walkthroughs
+
+To understand a change in the task you're working on, ask its agent for
+one example you can change. Use a graphical Emacs built with xwidgets.
+Leave `roost-agent-offers` on and set `(setq roost-agent-pages t)` before
+starting the task. Restart Emacs after updating Roost to load the new keys.
+
+1. Choose **Walkthrough…** in the task panel or press `C-c ? W` in the
+   terminal. The dashboard, sidebar and panel also have `W`. Roost opens
+   an editable follow-up for this task. If you have an unsent draft or
+   pending review notes, Roost opens those first and leaves the request out.
+2. Add your question above the request. For example, “If we double
+   compute throughput, how much sooner does a training step finish?
+   Show me which stages overlap.” Send with `C-c C-c` or cancel with
+   `C-c C-k`. This uses the current agent and the usual cost of a turn.
+3. The agent writes a page with `show_widget`. Roost displays it to the
+   right when there is room. If the brief and the page won't both fit
+   beside the terminal, the page opens below it. **Expand** (`z`)
+   gives it the main area. **Restore** (`z` or `q`) brings the windows
+   back without reloading the example. **Close** (`q`) closes its window.
+   Click the page's name in the task panel to see it again.
+4. If the code changes, **Ask…** (`a`) drafts another request for the
+   page's task. For example, “We stopped overlapping input and compute.
+   Does your earlier recommendation still hold?” Check the evidence
+   against the code. The page only changes when the agent writes another
+   one. A new image or page replaces the previous one.
+
+No second agent is needed. The draft asks the agent
+to check the worktree, show its evidence and assumptions, and leave the
+project unchanged. The agent chooses the example and writes the HTML.
+If the tool is missing, the draft asks for a short answer in the terminal.
+
+To try the controls without calling a model, run the `show_page`
+[GUI journey](#development) in a checkout. It uses a disposable task.
 
 ## What a task says
 
@@ -930,6 +999,7 @@ redraws the panel and `q` closes it:
 | `n` | `roost-next-waiting` | Next task waiting for you, permission requests first, saying why it waits; once none does, again goes back to where you started |
 | `t` | `roost-shell` | Shell beside the agent, in the worktree (reused) |
 | `V` | `roost-read-conversation` | Read the task's conversation as a page in place of its terminal, at the newest turn; `q` or `V` there goes back, `g` reads it again, `?` shows the menu ([above](#a-day-with-roost)) |
+| `W` | `roost-show-me` | Draft a [walkthrough](#walkthroughs) for this task's agent |
 | `f` | `roost-files` | Dired in the worktree |
 | `r` | `roost-review` | Magit in the worktree, showing what changed since you last looked |
 | `D` | `roost-diff` | Diff the task's own changes, including uncommitted ones; with no new file left out, that counts as looking at it |
@@ -1260,6 +1330,9 @@ header line. A failed creation keeps the draft.
   in the Claude app and at claude.ai/code, which notify your phone when
   its agent needs a decision. Needs a Claude subscription. For tasks
   started after you turn it on.
+- `roost-agent-brief` (nil): ask the agent for a five-line brief in each
+  final reply and show it under **Where it stands** in the task panel.
+  Applies to new tasks independently of `roost-agent-offers`.
 - `roost-agent-offers` (t): let a task's agent offer tasks of their own,
   which wait under its task for you to take
   ([Take the tasks an agent offers](#a-day-with-roost)), and a
@@ -1720,6 +1793,14 @@ What runs where:
   Python, Roost's files in the state directory and the task's IDs. The
   other shell commands are your `roost-setup-command` and
   `roost-teardown-command`.
+- For tasks with `roost-agent-brief` on, Claude Code and Codex receive
+  the brief format as context from their `SessionStart` hook. Pi gets it
+  through Roost's extension. OpenCode's launch configuration points to
+  an instruction file in Roost's state directory. Roost reads the last
+  five lines from the full reply the agent reports before shortening
+  the preview to 2,000 characters. It keeps one brief per task, up to
+  240 characters per line plus an ellipsis. An agent that reports no
+  reply text cannot update it.
 - With `roost-agent-offers` on, the task's agent starts the helper as an
   MCP server of its own, over its standard input and output, and ends it
   with itself. Each is told of it for that one launch: Claude Code by
