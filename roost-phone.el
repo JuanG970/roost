@@ -306,7 +306,7 @@ and then longest waiting; what works, latest news first; and so the rest."
   "TASK as a card of the list: its state, its name and why it waits."
   (let ((why (if (roost--waiting-p task) (roost--waiting-reason task)
                (if (roost-phone--working-p task)
-                   (when-let* ((prompt (roost--field task 'lastPrompt)) ((stringp prompt)))
+                   (when-let* ((prompt (or (roost--latest-prompt task) (roost--prompt-text task))) ((stringp prompt)))
                      (concat "You asked: " (roost--one-line prompt)))
                  (roost--last-message-summary task))))
         (offers (length (roost--offers task))))

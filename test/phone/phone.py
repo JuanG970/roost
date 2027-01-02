@@ -118,12 +118,14 @@ class Run:
 (roost--remember-project "~/code/notes/")
 (roost--remember-project "~/code/ledger/")
 (server-start)
+%(load)s
 (roost-phone-mode 1)
 (with-temp-file %(ready)s (insert (number-to-string (process-contact roost-phone--server :service))))
 (while t (accept-process-output nil 1))
 """ % dict(name=lisp(self.name), work=lisp(self.work), checkout=lisp(CHECKOUT), state=lisp(self.work / "state"),
            python=lisp(sys.executable), agent=lisp(HERE / "demo_agent.py"), token=lisp(self.work / "token"),
-           port=self.args.port or "t", ready=lisp(self.work / "ready")))
+           port=self.args.port or "t",
+           load="(load %s)" % lisp(self.args.load.resolve()) if self.args.load else "", ready=lisp(self.work / "ready")))
         self.log = open(self.work / "emacs.log", "w")
         self.process = subprocess.Popen([self.args.emacs, "-Q", "--batch", "-l", str(init)], env=self.env,
                                         stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -182,13 +184,13 @@ def use(run, say):
     assert said.index("Asks you") < said.index("Ready") < said.index("Working"), said
     say("The list says whose turn each is, what asks first")
 
-    page = phone.page(tasks["chart"])
-    assert "<b>largest first</b>" in page and "Chart spending by category" in page
+    page = run.until("the reply is read", lambda: (lambda page: "largest first" in page and page)(phone.page(tasks["chart"])))
+    assert "<b>largest first</b>" in page and "Chart spending by category" in page, text_of(page)
     run.until("the chart's file is listed", lambda: "chart.py" in phone.page(tasks["chart"]))
     say("A task's page has its reply, your prompt and its files")
 
     page = phone.page(tasks["release"])
-    assert "git push origin v1.2" in page and "<textarea" not in page
+    assert "git push origin v1.2" in page and "<textarea" not in page, text_of(page)
     status, text = phone.request("POST", "/send", dict(
         urllib.parse.parse_qsl(tasks["release"].split("?")[1]), text="yes", once="0" * 32))
     assert "asking you something" in text
@@ -200,6 +202,12 @@ def use(run, say):
     if run.args.chrome:
         pictures(run, tasks)
         say("The pages fit a phone, in the dark and in the light")
+    if run.args.then:
+        # An app of yours that shows these pages: its own checks, on this Emacs.
+        subprocess.run(run.args.then, shell=True, check=True, timeout=300,
+                       env=dict(run.env, EMACS_SOCKET_NAME=str(run.work / run.name), ROOST_PHONE_WORK=str(run.work),
+                                ROOST_PHONE_TASKS=json.dumps(tasks)))
+        say("The app that shows them too is content")
 
     form = phone.fields(phone.page(tasks["import"]), "/send")
     for _ in range(2):  # Pressed twice: it goes once.
@@ -252,6 +260,8 @@ def main():
     parser.add_argument("--chrome", help="A Chrome, for pictures of the pages")
     parser.add_argument("--out", type=Path, default=Path("phone-shots"), help="Where the pictures go")
     parser.add_argument("--port", type=int, help="The port to serve on, instead of a free one")
+    parser.add_argument("--load", type=Path, help="Lisp to load into that Emacs, for an app that shows these pages")
+    parser.add_argument("--then", help="A shell command to run while the four tasks are there")
     parser.add_argument("--keep", action="store_true", help="Leave it running until you press C-c")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -264,7 +274,7 @@ def main():
             run.process.wait()
     except KeyboardInterrupt:
         pass
-    except (AssertionError, AttributeError, IndexError, OSError) as problem:
+    except (AssertionError, AttributeError, IndexError, OSError, subprocess.SubprocessError) as problem:
         print("FAIL  %s: %s" % (type(problem).__name__, problem), flush=True)
         print((run.work / "emacs.log").read_text()[-4000:])
         sys.exit(1)

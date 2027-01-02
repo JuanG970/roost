@@ -14,8 +14,9 @@
   (ert-run-tests-batch-and-exit "\\`roost-phone-"))
 
 (defun roost-test--phone (method path &optional params)
-  "What the app answers METHOD PATH with PARAMS: the page, once it has come."
-  (let (page)
+  "What the app answers METHOD PATH with PARAMS: the page, once it has come.
+Roost is watching, or a page would have it ask this machine's helper."
+  (let ((roost-watch-mode t) page)
     (roost-phone-respond method path params (lambda (answer) (setq page answer)))
     page))
 
