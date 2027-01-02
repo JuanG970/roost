@@ -1,7 +1,8 @@
 // Pictures of the phone's pages, at a phone's size, and a check that nothing on
 // them is wider than it or too small to press.  Node and a Chrome, no packages:
 //   node shots.mjs CHROME ADDRESS PAIRING-LINK OUT-DIR < STEPS
-// STEPS is JSON: [{name, path, scheme?, run?, wait?}], RUN a script for the page.
+// STEPS is JSON: [{name, path, scheme?, run?, expect?, wait?, whole?}], RUN a script
+// for the page and EXPECT what the page must say after it.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,10 +61,16 @@ await call('Log.enable');
 await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
 await call('Emulation.setTouchEmulationEnabled', { enabled: true });
 await go(pairing);
-for (const { name, path, scheme = 'dark', run, wait = 250, whole = false } of steps) {
+for (const { name, path, scheme = 'dark', run, expect, wait = 250, whole = false } of steps) {
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
   await go(address + path);
   if (run) await evaluate(run);
+  // Where the script's own button leads, such as a form a browser sends.
+  for (let n = 0; expect; n += 1) {
+    await pause(200);
+    if (await evaluate(`document.body && document.body.innerText.includes(${JSON.stringify(expect)})`).catch(() => false)) break;
+    if (n === 75) { problems.push(`${name}: never said “${expect}”: ${await evaluate('document.body.innerText.slice(0, 300)')}`); break; }
+  }
   await pause(wait);
   const wrong = await evaluate(`(() => {
     const wrong = [];

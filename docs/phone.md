@@ -42,7 +42,8 @@ does, and only to your own devices:
    ```
 
 3. Run `M-x roost-phone` and open the link it shows on your phone, once. Then
-   add the page to your Home Screen.
+   add the page to your Home Screen. If the app there says it is not paired,
+   paste the same link into it.
 
 Don't use `tailscale funnel` or open the port in a router: the pages start
 agents that run as you.
@@ -54,7 +55,7 @@ To unpair every phone, delete `roost-phone-token-file` and turn
 
 - **Agents** lists every task: what waits for you first, one that asks before
   one that is done, then what is at work, then the rest.
-- **A task** has what the agent said, its brief when `roost-agent-brief` is on,
+- **A task** has what the agent said (its first 2,000 characters), its brief when `roost-agent-brief` is on,
   what you asked, the files it changed and what it offers. Write in the box to
   answer it. *Mark as seen* takes it off what waits for you.
 - **Catch me up** tells what waits for you, a few sentences each. *Listen* has
@@ -72,7 +73,10 @@ To unpair every phone, delete `roost-phone-token-file` and turn
   or, for Claude Code, in the Claude app.
 - **Merge, retire or discard.** Look at the change from Emacs first.
 - **Send twice.** Each form carries its own ID, so a second tap, or one after the
-  connection dropped, sends nothing new.
+  connection dropped, sends nothing new. What did not go comes back with your
+  words still in the box.
+- **Answer what you have not read.** If the agent went on after you opened its
+  page, you see what it says now, and choose whether your answer still goes.
 - **Load anything from elsewhere.** The pages hold no outside script, font or
   picture, and a page may run only the app's own script.
 
@@ -83,6 +87,11 @@ To unpair every phone, delete `roost-phone-token-file` and turn
   pairing link leaves on your phone. It holds a random 256-bit token, which the
   link carries, so treat the link as a password. The token is kept in
   `roost-phone-token-file`, readable by you alone.
+- A browser gives a cookie to every port of the same name. So whatever else you
+  serve at `laptop.example.ts.net`, on any port, is sent the token by a paired
+  phone: serve only programs you trust there. The same goes for other servers on
+  `127.0.0.1` while a browser on this computer is paired, which lasts until you
+  close it.
 - A button pressed on another site's page is refused, and no other site can show
   these pages in a frame.
 - What an agent wrote is shown as text. It can't become part of a page.

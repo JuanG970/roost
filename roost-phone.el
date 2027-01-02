@@ -127,7 +127,7 @@ is nothing, and any other list its elements, one after another."
   (rx (or (seq "`" (group (+ (not (any "`\n")))) "`")
           (seq "**" (group (not (any "*\n ")) (*? nonl)) "**")
           (seq "[" (group (+ (not (any "]\n")))) "](" (group "http" (? "s") "://" (+ (not (any ") \t\n")))) ")")
-          (group "http" (? "s") "://" (+ (not (any " \t\n<>\"`)"))))))
+          (group "http" (? "s") "://" (+ (not (any " \t\n<>\"`"))))))
   "What an agent's Markdown has inside a line: code, bold, a link, a URL.")
 
 (defun roost-phone--link (label url)
@@ -145,7 +145,9 @@ is nothing, and any other list its elements, one after another."
         (push (cond (code `(code nil ,code))
                     (bold `(b nil ,(roost--strip-markdown bold)))
                     (label (roost-phone--link (roost--strip-markdown label) target))
-                    (t (roost-phone--link url url)))
+                    (t (setq url (roost--trim-url url "")
+                             to (+ (match-beginning 5) (length url)))
+                       (roost-phone--link url url)))
               nodes)
         (setq start to)))
     (push (substring line start) nodes)
@@ -300,7 +302,15 @@ and then longest waiting; what works, latest news first; and so the rest."
 
 (defun roost-phone--nonce ()
   "An ID for one form, so that sending it twice does it once."
-  (substring (secure-hash 'sha256 (format "%s %s %s" (random) (float-time) (emacs-pid))) 0 32))
+  (roost-phone--digest (random) (float-time) (emacs-pid)))
+
+(defun roost-phone--digest (&rest parts)
+  "An ID made from PARTS, the same for the same ones."
+  (substring (secure-hash 'sha256 (encode-coding-string (format "%S" parts) 'utf-8)) 0 32))
+
+(defun roost-phone--turn (task)
+  "Which turn of TASK's agent you answer, or nil while it works on one."
+  (unless (roost-phone--working-p task) (roost--field task 'updatedAt)))
 
 (defun roost-phone--card (task)
   "TASK as a card of the list: its state, its name and why it waits."
@@ -429,7 +439,10 @@ and then longest waiting; what works, latest news first; and so the rest."
                                         `((dt nil ,(car line)) (dd nil ,(roost-phone--spans (or (cadr line) ""))))))
                                     lines))))
            (when (and (stringp reply) (not (string-blank-p reply)))
-             `(section nil (h2 nil "It said") (div ((class . "prose")) ,(roost-phone--prose reply))))
+             `(section nil (h2 nil "It said") (div ((class . "prose")) ,(roost-phone--prose reply))
+                       ;; The helper keeps the first 2,000 characters.
+                       ,(when (and (> (length reply) 1900) (string-suffix-p "…" reply))
+                          '(p ((class . "hint")) "The rest is in its terminal."))))
            (when prompt
              `(details ((class . "section") (data-key . "prompt"))
                        (summary nil (h2 nil "You asked"))
@@ -440,7 +453,7 @@ and then longest waiting; what works, latest news first; and so the rest."
                (unless request `(p ((class . "hint refusal")) ,refusal))
              `(form ((class . "answer") (method . "post") (action . ,(roost-phone--uri "/send")))
                     ,(roost-phone--hidden `(("id" . ,(roost--field task 'id)) ("host" . ,(roost--field task 'host))
-                                            ("once" . ,(roost-phone--nonce))))
+                                            ("once" . ,(roost-phone--nonce)) ("turn" . ,(roost-phone--turn task))))
                     (label ((class . "field")) (span nil "Answer it")
                            (textarea ((name . "text") (rows . "3") (required . t)
                                       (maxlength . ,roost-phone--prompt-limit)
@@ -541,10 +554,16 @@ It ends at a sentence where it can."
           (mapcar (lambda (agent) (cons (roost--agent-name agent) (assoc agent roost-agent-commands)))
                   (seq-uniq (if (member roost-default-agent agents) (cons roost-default-agent agents) agents)))))))
 
+(defun roost-phone--project-name (directory)
+  "DIRECTORY, a project, as the pages name it.
+One on another host keeps its full name: telling where its home is could
+open a connection."
+  (let ((directory (directory-file-name directory)))
+    (if (file-remote-p directory) directory (abbreviate-file-name directory))))
+
 (defun roost-phone--projects ()
   "The projects a new task can be in, the latest used first."
-  (seq-uniq (mapcar (lambda (project) (abbreviate-file-name (directory-file-name project)))
-                    (roost--project-choices))))
+  (seq-uniq (mapcar #'roost-phone--project-name (roost--project-choices))))
 
 (defun roost-phone--offered (params)
   "The offer PARAMS name, as (TASK . OFFER), or nil; an error when it has gone."
@@ -557,9 +576,8 @@ It ends at a sentence where it can."
 (defun roost-phone--offered-project (offered)
   "The project OFFERED, a (TASK . OFFER), is for.
 It is written as `roost-phone--projects' has it."
-  (abbreviate-file-name
-   (directory-file-name (or (roost--offer-project (car offered) (cdr offered))
-                            (roost--project-directory (car offered))))))
+  (roost-phone--project-name (or (roost--offer-project (car offered) (cdr offered))
+                                 (roost--project-directory (car offered)))))
 
 (defun roost-phone--choices (legend name options)
   "LEGEND and one choice among OPTIONS, strings, sent as NAME.
@@ -624,16 +642,28 @@ It must match PATTERN whole."
           ((> (length text) roost-phone--prompt-limit) (user-error "That is too long to send from here"))
           (t text))))
 
+(defvar roost-phone--sent nil "The IDs of the latest answers that reached their agents.")
+
 (defun roost-phone--send (params done failed)
   "Send the text of PARAMS to their task, then call DONE with a page, or FAILED."
   (let* ((task (roost-phone--find params))
          (text (roost-phone--words-from params "text"))
-         (once (roost-phone--param params "once" "[0-9a-f]\\{32\\}"))
-         (refusal (roost-phone--send-refusal task)))
-    (when refusal (user-error "%s" refusal))
-    (roost--send-text task text
-                      (lambda (&rest _) (funcall done (roost-phone--task-uri task (cons "done" "sent"))))
-                      failed nil once)))
+         (turn (cdr (assoc "turn" params)))
+         ;; The words are part of it, so that edited ones are not taken for
+         ;; those sent before.
+         (once (roost-phone--digest (roost-phone--param params "once" "[0-9a-f]\\{32\\}") text))
+         (finish (lambda (&rest _)
+                   (push once roost-phone--sent)
+                   (setq roost-phone--sent (seq-take roost-phone--sent 50))
+                   (funcall done "/task" (cons "id" (roost--field task 'id)) (cons "host" (roost--field task 'host))
+                            (cons "done" "sent")))))
+    (if (member once roost-phone--sent)
+        (funcall finish)
+      (when-let* ((refusal (roost-phone--send-refusal task))) (user-error "%s" refusal))
+      (unless (or (null turn) (string-empty-p turn) (equal turn (roost--field task 'updatedAt)))
+        (user-error "It has gone on since you opened its page%s"
+                    (if-let* ((said (roost--last-message-summary task))) (format ", and says: “%s”" said) "")))
+      (roost--send-text task text finish failed nil once))))
 
 (defun roost-phone--seen (params done _failed)
   "Record that you have seen the task of PARAMS, then call DONE with a page.
@@ -643,7 +673,7 @@ Only as it was when the page was made: news since stays news."
       (user-error "It has done something since: look again"))
     (roost--mark-seen task)
     (roost--redraw)
-    (funcall done (roost-phone--uri "/"))))
+    (funcall done "/")))
 
 (defun roost-phone--create (params done failed)
   "Start the task PARAMS ask for, then call DONE with its page, or FAILED."
@@ -657,7 +687,7 @@ Only as it was when the page was made: news since stays news."
                 (and offered (equal project (roost-phone--offered-project offered))))
       (user-error "That is not a project Roost knows"))
     (unless choice (user-error "That is not an agent a task can have here"))
-    (let* ((directory (file-name-as-directory (expand-file-name project)))
+    (let* ((directory (file-name-as-directory (if (file-remote-p project) project (expand-file-name project))))
            (agent (cadr choice))
            (own (and offered (equal project (roost-phone--offered-project offered))
                      (not (roost--offer-project (car offered) (cdr offered)))))
@@ -682,12 +712,13 @@ Only as it was when the page was made: news since stays news."
            base prompt agent
            (lambda (task &rest _)
              (when creating (roost--refresh-host (roost--field (car offered) 'host) nil (list (cadr (car creating)))))
-             (funcall finish done (roost-phone--uri "/task" (cons "id" (roost--field task 'id)) (cons "host" host)
-                                                    (cons "done" "started")))
+             (funcall finish (lambda (id)
+                               (funcall done "/task" (cons "id" id) (cons "host" host) (cons "done" "started")))
+                      (roost--field task 'id))
              ;; And do not open it: nobody is at this Emacs.
              t)
            (lambda (error) (funcall finish failed error))
-           `((createId . ,once)
+           `((createId . ,(roost-phone--digest once project prompt))
              ,@(when offered `((parent . ,(roost--field (car offered) 'id))
                                (offer . ,(alist-get 'id (cdr offered)))))))
         (error (roost--offer-created-done creating)
@@ -699,6 +730,22 @@ Only as it was when the page was made: news since stays news."
   "A page that says TEXT under TITLE, with the HTTP STATUS."
   (list :status status :title title :back (list (roost-phone--uri "/") "Agents")
         :html `(p ((class . "lead")) ,text)))
+
+(defun roost-phone--again (path params)
+  "What you wrote in PARAMS for PATH, in a form that sends it again, or nil."
+  (when-let* ((name (cdr (assoc path '(("/send" . "text") ("/new" . "prompt")))))
+              (text (cdr (assoc name params)))
+              ((not (string-blank-p text))))
+    `(form ((class . "answer") (method . "post") (action . ,(roost-phone--uri path)))
+           ,(roost-phone--hidden
+             (mapcar (lambda (name)
+                       (cons name (if (equal name "turn")
+                                      (ignore-errors (roost-phone--turn (roost-phone--find params)))
+                                    (cdr (assoc name params)))))
+                     '("id" "host" "once" "turn" "project" "agent" "from" "offer")))
+           (label ((class . "field")) (span nil "What you wrote")
+                  (textarea ((name . ,name) (rows . "6") (required . t)) "\n" ,text))
+           (button ((class . "btn primary") (type . "submit") (data-busy . "Sending")) "Send it again"))))
 
 (defun roost-phone--error-text (err)
   "What to say of the error ERR on a page."
@@ -718,6 +765,10 @@ and, unless it is 200, :status.  Who may ask is for the caller to have
 checked.  RESPOND may be called before this returns, or later, once a
 task's host has answered."
   (let* ((base roost-phone-base) (links roost-phone-links-function)
+         (sorry (lambda (title text)
+                  (let ((page (roost-phone--sorry title text 200)))
+                    (plist-put page :html (list (plist-get page :html)
+                                                (when (equal method "POST") (roost-phone--again path params)))))))
          (inhibit-interaction t)
          (answer (lambda (page)
                    (let ((roost-phone-base base) (roost-phone-links-function links))
@@ -728,13 +779,17 @@ task's host has answered."
          (act (lambda (function no)
                 (let ((over nil))
                   (funcall function params
-                           (lambda (location)
-                             (unless over (setq over t) (funcall answer (list :location location))))
+                           ;; These may come once what the caller bound is gone.
+                           (lambda (&rest where)
+                             (unless over
+                               (setq over t)
+                               (let ((roost-phone-base base))
+                                 (funcall answer (list :location (apply #'roost-phone--uri where))))))
                            (lambda (error)
                              (unless over
                                (setq over t)
                                (let ((roost-phone-base base))
-                                 (funcall answer (roost-phone--sorry no (format "%s" error) 200))))))))))
+                                 (funcall answer (funcall sorry no (format "%s" error)))))))))))
     (condition-case err
         (pcase (list method path)
           ('("GET" "/")
@@ -747,14 +802,16 @@ task's host has answered."
           ('("POST" "/seen") (funcall act #'roost-phone--seen "Not marked"))
           ('("POST" "/new") (funcall act #'roost-phone--create "Not started"))
           (_ (funcall answer (roost-phone--sorry "Not here" "There is no such page." 404))))
-      (error (funcall answer (roost-phone--sorry (if (equal method "POST") "Not done" "Can’t show that")
-                                                 (roost-phone--error-text err) 200))))))
+      (error (funcall answer (funcall sorry (pcase path
+                                              ((guard (not (equal method "POST"))) "Can’t show that")
+                                              ("/send" "Not sent") ("/new" "Not started") (_ "Not done"))
+                                      (roost-phone--error-text err)))))))
 
 ;;;; The server
 
 (defvar roost-phone--server nil "The listening process, or nil.")
 (defvar roost-phone--token nil "The token of the running server.")
-(defconst roost-phone--request-limit 131072 "The most bytes of one request.")
+(defconst roost-phone--request-limit 262144 "The most bytes of one request.")
 (defconst roost-phone--patience 50 "Seconds a page waits for a task's host.")
 
 (defconst roost-phone--assets
@@ -843,7 +900,7 @@ A request is a plist of :method, :path, :params and :headers, or
                  (mapconcat (pcase-lambda (`(,name . ,value)) (format "%s: %s\r\n" name value))
                             `(,@headers
                               ("Content-Length" . ,(length body)) ("Connection" . "close")
-                              ("X-Content-Type-Options" . "nosniff") ("Referrer-Policy" . "no-referrer"))
+                              ("X-Content-Type-Options" . "nosniff") ("Referrer-Policy" . "same-origin"))
                             "")
                  "\r\n" body))
         (process-send-eof process)))
@@ -899,38 +956,61 @@ A request is a plist of :method, :path, :params and :headers, or
               (equal (match-string 1 origin) (cdr (assoc "host" headers)))))))
 
 (defun roost-phone--pair (process request)
-  "Answer REQUEST, which opened a pairing link, over PROCESS."
-  (if (not (roost-phone--same-p (cdr (assoc "t" (plist-get request :params)))))
-      (roost-phone--send-page process (roost-phone--not-paired))
-    (let ((here (string-match-p "\\`\\(?:127\\.0\\.0\\.1\\|localhost\\)\\(?::\\|\\'\\)"
-                                (or (cdr (assoc "host" (plist-get request :headers))) ""))))
+  "Answer REQUEST, a pairing link opened or pasted, over PROCESS."
+  (let ((given (or (cdr (assoc "t" (plist-get request :params))) ""))
+        (host (or (cdr (assoc "host" (plist-get request :headers))) "")))
+    ;; A whole link pasted holds the token too.
+    (when (string-match "[?&]t=\\([0-9a-f]+\\)[ \t\r\n]*\\'" given) (setq given (match-string 1 given)))
+    (if (not (roost-phone--same-p (string-trim given)))
+        (roost-phone--send-page process (roost-phone--not-paired (not (string-blank-p given))))
       (roost-phone--reply
        process 303
        `(("Location" . ,(roost-phone--uri "/")) ("Cache-Control" . "no-store")
-         ("Set-Cookie" . ,(format "roost=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict%s"
-                                  roost-phone--token (if here "" "; Secure"))))
+         ;; Lax, or a link tapped on a web page would open unpaired; no other
+         ;; site can post with it, and Origin is checked as well.  In a browser
+         ;; on this machine, where every port gets it, it ends with the browser.
+         ("Set-Cookie" . ,(concat "roost=" roost-phone--token "; Path=/; HttpOnly; SameSite=Lax"
+                                  (unless (string-match-p "\\`\\(?:127\\.0\\.0\\.1\\|localhost\\)\\(?::\\|\\'\\)" host)
+                                    "; Max-Age=31536000; Secure"))))
        ""))))
 
-(defun roost-phone--not-paired ()
-  "The page for a phone that holds no token."
+(defun roost-phone--not-paired (&optional wrong)
+  "The page for a phone that holds no token, or gave a WRONG one."
   (list :status 403 :title "Not paired"
-        :html (roost-phone--html '(p ((class . "lead")) "Open the pairing link on this phone first: "
-                                     (code nil "M-x roost-phone") " in Emacs shows it."))))
+        :html (roost-phone--html
+               `((p ((class . "lead")) ,(if wrong "That is not the pairing link now in use. "
+                                          "This phone is not paired with your computer yet. ")
+                    (code nil "M-x roost-phone") " in Emacs shows the link to open here, or to paste below.")
+                 (form ((class . "answer") (method . "post") (action . ,(roost-phone--uri "/pair")))
+                       (label ((class . "field")) (span nil "Pairing link")
+                              (textarea ((name . "t") (rows . "3") (required . t) (autocapitalize . "none")
+                                         (autocomplete . "off") (spellcheck . "false"))))
+                       (button ((class . "btn primary") (type . "submit") (data-busy . "Pairing")) "Pair this phone"))))))
+
+(defun roost-phone--refuse (process status text)
+  "Answer PROCESS that its request is refused with STATUS, as TEXT says."
+  (roost-phone--send-page
+   process (list :status status :title "Not done" :back (list (roost-phone--uri "/") "Agents")
+                 :html (roost-phone--html `(p ((class . "lead")) ,text)))))
 
 (defun roost-phone--handle (process request)
   "Answer REQUEST over PROCESS."
   (let ((path (plist-get request :path)) (headers (plist-get request :headers))
         (method (plist-get request :method)))
     (cond
-     ((plist-get request :bad) (roost-phone--reply process (plist-get request :bad) nil ""))
+     ((plist-get request :bad)
+      (roost-phone--refuse process (plist-get request :bad)
+                           (if (eq (plist-get request :bad) 413) "That is too long to send from here."
+                             "The browser sent something Roost can’t read.")))
      ((and (equal method "GET") (assoc path roost-phone--assets))
       (roost-phone--reply process 200 `(("Content-Type" . ,(cdr (assoc path roost-phone--assets)))
                                         ("Cache-Control" . "no-cache"))
                           (roost-phone--asset path)))
-     ((and (equal method "GET") (equal path "/pair")) (roost-phone--pair process request))
+     ((and (equal method "POST") (roost-phone--elsewhere-p headers))
+      (roost-phone--refuse process 403 "That came from another site’s page, so nothing was done."))
+     ((equal path "/pair") (roost-phone--pair process request))
      ((not (roost-phone--same-p (roost-phone--cookie headers)))
       (roost-phone--send-page process (roost-phone--not-paired)))
-     ((and (equal method "POST") (roost-phone--elsewhere-p headers)) (roost-phone--reply process 403 nil ""))
      (t
       (let* ((over nil)
              (timer (run-with-timer
@@ -942,7 +1022,9 @@ A request is a plist of :method, :path, :params and :headers, or
                           process
                           (list :title "No answer yet" :back (list (roost-phone--uri "/") "Agents")
                                 :html (roost-phone--html
-                                       '(p ((class . "lead")) "The task’s host has not answered. What you asked for may still happen: look at the list before you try again.")))))))))
+                                       (list '(p ((class . "lead")) "Nothing has come back yet: a host can be slow, and Emacs may be held at a question on your computer. What you asked for may still happen. Sending it again does it once.")
+                                             (when (equal method "POST")
+                                               (roost-phone--again path (plist-get request :params))))))))))))
         (roost-phone-respond method path (plist-get request :params)
                              (lambda (page)
                                (unless over
@@ -989,7 +1071,9 @@ on, which is what the pages know the agents from."
                                     :family 'ipv4 :coding 'binary :noquery t
                                     :filter #'roost-phone--filter :log #'roost-phone--connected))
       (error (setq roost-phone-mode nil)
-             (signal (car err) (cdr err))))
+             ;; In your init file, the rest of it goes on.
+             (if after-init-time (signal (car err) (cdr err))
+               (display-warning 'roost (format "Roost is not on your phone: %s" (error-message-string err))))))
     (unless roost-watch-mode (roost-watch-mode 1))))
 
 (defun roost-phone--pairing-link ()
@@ -1006,7 +1090,7 @@ on, which is what the pages know the agents from."
   (with-help-window "*roost phone*"
     (princ (format "Your agents are at http://127.0.0.1:%d, on this machine only.\n\n" roost-phone-port))
     (unless roost-phone-address
-      (princ (format "To reach them from your phone over Tailscale, once:\n\n  tailscale serve --bg %d\n\n" roost-phone-port))
+      (princ (format "To reach them from your phone over Tailscale, once:\n\n  tailscale serve --bg --https=8445 %d\n\n" roost-phone-port))
       (princ "then set `roost-phone-address' to the https address it prints.\n\n"))
     (princ (format "Open this once on the phone to pair it, then add the page to its home screen:\n\n  %s\n\n"
                    (roost-phone--pairing-link)))

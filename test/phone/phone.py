@@ -210,6 +210,9 @@ def use(run, say):
         say("The app that shows them too is content")
 
     form = phone.fields(phone.page(tasks["import"]), "/send")
+    status, text = phone.request("POST", "/send", dict(form, text="Now fix the docs", turn="before"))
+    assert status == 200 and "Now fix the docs</textarea>" in text, text_of(text)
+    say("An answer to what the agent said before is shown again, not sent")
     for _ in range(2):  # Pressed twice: it goes once.
         status, location = phone.request("POST", "/send", dict(form, text="Now fix the docs"))
         assert status == 303, location
@@ -247,6 +250,9 @@ def pictures(run, tasks):
              dict(name="catch-up", path="/catch-up",
                   run="document.querySelector('#rundown li:nth-child(3)').classList.add('saying')"),
              dict(name="catch-up-light", path="/catch-up", scheme="light"),
+             dict(name="sent", path=tasks["chart"], expect="Sent.", run="""
+                  document.querySelector('textarea').value = 'Show refunds apart';
+                  document.querySelector('form.answer button').click()"""),
              dict(name="new", path="/new"), dict(name="new-light", path="/new", scheme="light")]
     done = subprocess.run(["node", str(HERE / "shots.mjs"), run.args.chrome, run.address, run.pairing,
                            str(run.args.out)], input=json.dumps(steps), text=True, capture_output=True, timeout=180)
@@ -264,7 +270,8 @@ def main():
     parser.add_argument("--then", help="A shell command to run while the four tasks are there")
     parser.add_argument("--keep", action="store_true", help="Leave it running until you press C-c")
     args = parser.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
+    if args.chrome:
+        args.out.mkdir(parents=True, exist_ok=True)
     run = Run(args)
     try:
         run.start()

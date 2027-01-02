@@ -65,6 +65,9 @@ Roost is watching, or a page would have it ask this machine's helper."
     (should (string-search "<pre>make  test\n# no heading</pre>" html))
     (should (string-search "<a href=\"https://example.com/x\" target=\"_blank\" rel=\"noopener noreferrer\">the docs</a>" html))
     (should (string-search "<pre class=\"table\">| a | b |\n|---|---|</pre>" html)))
+  (should (equal (roost-phone--html (roost-phone--spans "See https://a.example/w_(x). Or (https://a.example/2)."))
+                 (concat "See <a href=\"https://a.example/w_(x)\" target=\"_blank\" rel=\"noopener noreferrer\">https://a.example/w_(x)</a>. Or ("
+                         "<a href=\"https://a.example/2\" target=\"_blank\" rel=\"noopener noreferrer\">https://a.example/2</a>).")))
   ;; A fence left open, as in a reply cut short, ends with the text.
   (should (equal (roost-phone--html (roost-phone--prose "```\na")) "<pre>a</pre>"))
   (should (equal (roost-phone--prose nil) nil)))
@@ -136,12 +139,47 @@ Roost is watching, or a page would have it ask this machine's helper."
      (cl-letf (((symbol-function 'roost--act)
                 (lambda (_task action parameters done _failed &rest _) (push (cons action parameters) asked) (funcall done nil))))
        (setq page (roost-test--phone "POST" "/send" params))
-       (should (equal asked `(("send" (text . "Now the docs,\nplease") (sendId . ,roost-test--phone-nonce)))))
+       (should (equal (alist-get 'text (cdar asked)) "Now the docs,\nplease"))
+       (should (string-match-p "\\`[0-9a-f]\\{32\\}\\'" (alist-get 'sendId (cdar asked))))
        (should (string-search "done=sent" (plist-get page :location)))
+       ;; Sent again, it goes no more, also once the agent has moved on; other
+       ;; words from the same form do go.
+       (should (string-search "done=sent" (plist-get (roost-test--phone "POST" "/send" `(("turn" . "before") ,@params)) :location)))
+       (should (= (length asked) 1))
+       (roost-test--phone "POST" "/send" `(("text" . "No, the tests") ,@params))
+       (should-not (equal (alist-get 'sendId (cdar asked)) (alist-get 'sendId (cdadr asked))))
        ;; Nothing to send, no ID of its own, or too much: nothing goes.
        (dolist (bad `((("text" . " ")) (("once" . "x")) (("text" . ,(make-string 20001 ?a)))))
-         (should (equal (plist-get (roost-test--phone "POST" "/send" (append bad params)) :title) "Not done")))
-       (should (= (length asked) 1))))))
+         (should (equal (plist-get (roost-test--phone "POST" "/send" (append bad params)) :title) "Not sent")))
+       (should (= (length asked) 2))))))
+
+(ert-deftest roost-phone-what-you-wrote-is-kept-when-it-does-not-go ()
+  (roost-test--isolated
+   (let* ((task (roost-test--phone-task "fix-parse" "ready" '(lastMessage . "Which parser?"))) asked
+          (params `(,(roost-test--phone-id task) ("text" . "Yes, <both>") ("once" . ,roost-test--phone-nonce) ("turn" . "before"))))
+     (cl-letf (((symbol-function 'roost--act)
+                (lambda (_task _action parameters done _failed &rest _) (push parameters asked) (funcall done nil))))
+       ;; The agent said something since: you see it, and send it again or not.
+       (let* ((page (roost-test--phone "POST" "/send" params)) (html (plist-get page :html)))
+         (should-not asked)
+         (should (equal (plist-get page :title) "Not sent"))
+         (should (string-search "and says: “Which parser?”" html))
+         (should (string-search "\nYes, &lt;both&gt;</textarea>" html))
+         (should (string-search (format "name=\"turn\" value=\"%s\"" (roost--field task 'updatedAt)) html)))
+       (roost-test--phone "POST" "/send" `(("turn" . ,(roost--field task 'updatedAt)) ,@params))
+       (should (= (length asked) 1)))
+     (should (string-search "\nFix it</textarea>"
+                            (plist-get (roost-test--phone "POST" "/new" '(("prompt" . "Fix it") ("project" . "/etc"))) :html))))))
+
+(ert-deftest roost-phone-an-answer-that-comes-late-leads-into-your-app ()
+  (roost-test--isolated
+   (let ((task (roost-test--phone-task "fix-parse" "ready")) late page)
+     (cl-letf (((symbol-function 'roost--act) (lambda (_task _action _parameters done _failed &rest _) (setq late done))))
+       (let ((roost-phone-base "/agents"))
+         (roost-phone-respond "POST" "/send" `(,(roost-test--phone-id task) ("text" . "Later") ("once" . ,roost-test--phone-nonce))
+                              (lambda (answer) (setq page answer)))))
+     (funcall late nil)
+     (should (string-prefix-p "/agents/task?id=" (plist-get page :location))))))
 
 (ert-deftest roost-phone-never-answers-an-agents-prompt ()
   (roost-test--isolated
@@ -212,11 +250,11 @@ Roost is watching, or a page would have it ask this machine's helper."
                       ("once" . ,roost-test--phone-nonce)))
             (page (roost-test--phone "POST" "/new" params)))
        (should (equal (plist-get page :location) "/task?id=new1&done=started"))
-       (should (equal made `((,project "fix-parser" nil "Fix the parser\n\nIt drops tabs." "pi" ("pi")
-                                       ((createId . ,roost-test--phone-nonce))))))
+       (should (equal (butlast (car made)) `(,project "fix-parser" nil "Fix the parser\n\nIt drops tabs." "pi" ("pi"))))
+       (should (string-match-p "\\`[0-9a-f]\\{32\\}\\'" (alist-get 'createId (car (last (car made))))))
        ;; Only where Roost has projects, and with agents you set up.
        (dolist (bad '((("project" . "/etc")) (("agent" . "sh")) (("prompt" . "")) (("once" . "1"))))
-         (should (equal (plist-get (roost-test--phone "POST" "/new" (append bad params)) :title) "Not done")))
+         (should (equal (plist-get (roost-test--phone "POST" "/new" (append bad params)) :title) "Not started")))
        (should (= (length made) 1))))))
 
 (ert-deftest roost-phone-starts-claude-as-you-set-it ()
@@ -249,7 +287,7 @@ Roost is watching, or a page would have it ask this machine's helper."
        (roost-test--phone "POST" "/new" `(,@from ("project" . ,shown) ("agent" . "Claude") ("prompt" . "Add a license")
                                           ("once" . ,roost-test--phone-nonce)))
        (should (equal (nth 2 (car made)) "refs/heads/next"))
-       (should (equal (nth 6 (car made)) `((createId . ,roost-test--phone-nonce) (parent . ,(roost--field task 'id)) (offer . "o1"))))
+       (should (equal (cdr (nth 6 (car made))) `((parent . ,(roost--field task 'id)) (offer . "o1"))))
        (should-not roost--offers-being-created)
        ;; One that has gone starts nothing.
        (should (string-search "no longer waits"
@@ -308,7 +346,13 @@ Roost is watching, or a page would have it ask this machine's helper."
              ;; The link leaves the token on the phone, for https alone.
              (let ((paired (funcall ask (format "GET /pair?t=%s HTTP/1.1" token) "Host: laptop.example.ts.net")))
                (should (string-match-p "\\`HTTP/1.1 303 " paired))
-               (should (string-search (concat "Set-Cookie: roost=" token "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict; Secure\r\n") paired)))
+               (should (string-search (concat "Set-Cookie: roost=" token "; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000; Secure\r\n") paired)))
+             ;; Or pasted, as the app on a home screen may need: the link, or its token.
+             (dolist (given (list token (format " https://x/pair?t=%s\n" token)))
+               (let ((body (concat "t=" (url-hexify-string given))))
+                 (should (string-search "SameSite=Lax\r\n"
+                                        (funcall ask "POST /pair HTTP/1.1" "Host: 127.0.0.1:7337" (format "Content-Length: %d\r\n\r\n%s" (length body) body))))))
+             (should (string-match-p "\\`HTTP/1.1 403 " (funcall ask "POST /pair HTTP/1.1" "Host: x" "Content-Length: 4\r\n\r\nt=00")))
              (let ((page (funcall ask "GET / HTTP/1.1" "Host: x" cookie)))
                (should (string-match-p "\\`HTTP/1.1 200 OK" page))
                (should (string-search "default-src 'none'" page))
@@ -318,6 +362,9 @@ Roost is watching, or a page would have it ask this machine's helper."
              (should (string-match-p "\\`HTTP/1.1 403 " (funcall ask "GET /../roost.el HTTP/1.1" "Host: x")))
              ;; A form on another site can't press a button here.
              (should (string-match-p "\\`HTTP/1.1 403 " (funcall ask "POST /new HTTP/1.1" "Host: x" cookie "Origin: https://evil.example" "Content-Length: 0")))
+             ;; What a browser says of a page that hides where it is.
+             (should (string-match-p "\\`HTTP/1.1 403 " (funcall ask "POST /new HTTP/1.1" "Host: x" cookie "Origin: null" "Content-Length: 0")))
+             (should (string-search "Referrer-Policy: same-origin" (funcall ask "GET / HTTP/1.1" "Host: x" cookie)))
              (should (string-match-p "\\`HTTP/1.1 200 " (funcall ask "POST /new HTTP/1.1" "Host: x" cookie "Origin: https://x" "Content-Length: 0")))))
        (roost-phone-mode -1)
        (delete-directory scratch t))

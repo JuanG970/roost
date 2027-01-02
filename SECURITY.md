@@ -70,8 +70,8 @@ worth scrutiny:
   Emacs answers HTTP on `127.0.0.1`. Any program on this machine, and any page
   open in a browser here, can send it requests, and so can what you put in front
   of it, such as `tailscale serve`. All but the app's own files need the token
-  from the pairing link, kept in a cookie no script can read; posts from another
-  site are refused; and what agents wrote is escaped, under a policy that runs no
+  from the pairing link, kept in a cookie no script can read, but which a browser
+  sends to every port of the same host name; posts from another site are refused; and what agents wrote is escaped, under a policy that runs no
   script but the app's. Whoever holds the token can start agents and prompt them
   as you. They can't answer an agent's permission prompt, merge or discard.
 - **Pane content.** An agent's terminal output reaches Emacs through

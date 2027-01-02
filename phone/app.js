@@ -20,14 +20,17 @@
       button.textContent = button.dataset.busy || 'Working';
       button.setAttribute('aria-busy', 'true');
     });
+    // Still here: no answer came, and the form can go again.
+    setTimeout(ready, 56000);
   });
-  addEventListener('pageshow', () => {
+  const ready = () => {
     sending = 0;
     for (const button of document.querySelectorAll('[aria-busy]')) {
       button.removeAttribute('aria-busy');
       button.textContent = button.dataset.label;
     }
-  });
+  };
+  addEventListener('pageshow', ready);
 
   // Catch me up: each part in turn, a sentence or so at a time, since a phone's
   // voice can stop for good in the middle of a long one.
@@ -89,7 +92,9 @@
       at = n;
       start();
     }));
-    addEventListener('pagehide', () => voice.cancel());
+    addEventListener('pagehide', stop);
+    // Chrome has no voices to tell of until it is first asked.
+    voice.getVoices();
   }
 
   // The page refreshes in place: what you opened stays open, and nothing moves
@@ -111,6 +116,7 @@
     address.searchParams.delete('done');
     try {
       const response = await fetch(address, { signal: AbortSignal.timeout(12000) });
+      if (response.status === 403) { location.reload(); return; }
       if (!response.ok) throw new Error(response.status);
       const fresh = new DOMParser().parseFromString(await response.text(), 'text/html');
       if (waiting() || writing()) return;
