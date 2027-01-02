@@ -77,7 +77,10 @@ for (const { name, path, scheme = 'dark', run, expect, wait = 250, whole = false
     if (document.documentElement.scrollWidth > innerWidth) wrong.push('wider than the phone: ' + document.documentElement.scrollWidth);
     for (const one of document.querySelectorAll('a.btn, button, summary, a.back, select, a.agent')) {
       const box = one.getBoundingClientRect();
-      if (box.width && box.height < 43.5) wrong.push('hard to press, ' + Math.round(box.height) + ' high: ' + one.textContent.trim().slice(0, 40));
+      // What lies around a small button and is pressed as it is.
+      const around = getComputedStyle(one, '::after');
+      const more = around.position === 'absolute' ? Math.max(0, -parseFloat(around.top) - parseFloat(around.bottom)) || 0 : 0;
+      if (box.width && box.height + more < 43.5) wrong.push('hard to press, ' + Math.round(box.height) + ' high: ' + one.textContent.trim().slice(0, 40));
     }
     return wrong;
   })()`);
