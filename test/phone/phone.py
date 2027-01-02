@@ -242,6 +242,31 @@ def use(run, say):
     say("Emacs reported no error")
 
 
+def film(tasks):
+    """The steps of docs/images/phone-demo.gif, which film.py makes of their pictures."""
+    def tap(what):
+        """A finger on WHAT, drawn where it would press."""
+        return """(() => { const box = document.querySelector('%s').getBoundingClientRect(), dot = document.createElement('div');
+                  Object.assign(dot.style, { position: 'fixed', zIndex: 9, width: '46px', height: '46px', borderRadius: '50%%',
+                    background: 'rgb(255 255 255 / .45)', left: box.x + box.width / 2 - 23 + 'px', top: box.y + box.height / 2 - 23 + 'px' });
+                  document.body.append(dot); })();""" % what
+    def write(text):
+        return """document.querySelector('textarea').value = '%s';
+                  document.querySelector('form.answer button').scrollIntoView({ block: 'end' }); scrollBy(0, 24);""" % text
+    def saying(n):
+        return """{ const one = document.querySelectorAll('#rundown li')[%d]; one.classList.add('saying');
+                  one.scrollIntoView({ block: 'center' }); document.querySelector('#listen').textContent = 'Pause'; }""" % n
+    chart, send = tasks["chart"], "form.answer button"
+    steps = [("/", "", 170), ("/", tap('a[href*="%s"]' % chart.split("id=")[1].split("&")[0]), 45), (chart, "", 230),
+             (chart, write(""), 60), (chart, write("Show"), 20), (chart, write("Show refunds"), 20),
+             (chart, write("Show refunds apart"), 80), (chart, write("Show refunds apart") + tap(send), 45),
+             (chart, write("Show refunds apart") + "document.querySelector('%s').click();" % send, 170),
+             ("/", tap('a[href="/catch-up"]'), 60), ("/catch-up", saying(0), 130), ("/catch-up", saying(1), 130),
+             ("/catch-up", saying(2), 200)]
+    return [dict(name="film-%02d-%d" % (n, time), path=path, run=script, **(dict(expect="Sent.") if ".click()" in script else {}))
+            for n, (path, script, time) in enumerate(steps)]
+
+
 def pictures(run, tasks):
     """Each page at a phone's size, in --out."""
     steps = [dict(name="agents", path="/"), dict(name="agents-light", path="/", scheme="light"),
@@ -254,6 +279,8 @@ def pictures(run, tasks):
                   document.querySelector('textarea').value = 'Show refunds apart';
                   document.querySelector('form.answer button').click()"""),
              dict(name="new", path="/new"), dict(name="new-light", path="/new", scheme="light")]
+    if run.args.film:
+        steps = film(tasks) + steps
     done = subprocess.run(["node", str(HERE / "shots.mjs"), run.args.chrome, run.address, run.pairing,
                            str(run.args.out)], input=json.dumps(steps), text=True, capture_output=True, timeout=180)
     print(done.stdout, done.stderr[-2000:], sep="", flush=True)
@@ -265,6 +292,7 @@ def main():
     parser.add_argument("--emacs", default="emacs")
     parser.add_argument("--chrome", help="A Chrome, for pictures of the pages")
     parser.add_argument("--out", type=Path, default=Path("phone-shots"), help="Where the pictures go")
+    parser.add_argument("--film", action="store_true", help="Also take the pictures that film.py makes a GIF of")
     parser.add_argument("--port", type=int, help="The port to serve on, instead of a free one")
     parser.add_argument("--load", type=Path, help="Lisp to load into that Emacs, for an app that shows these pages")
     parser.add_argument("--then", help="A shell command to run while the four tasks are there")

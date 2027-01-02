@@ -398,11 +398,11 @@ and then longest waiting; what works, latest news first; and so the rest."
          (reply (roost--field task 'lastMessage))
          (links (roost-phone--links task)))
     (list :title (roost--field task 'name) :back (list (roost-phone--uri "/") "Agents")
-          :poll (if (roost-phone--working-p task) 4 15)
+          :poll (if (or (roost-phone--working-p task) (assoc "done" params)) 4 15)
           :html
           (list
            (pcase (cdr (assoc "done" params))
-             ("sent" '(p ((class . "bar ok") (role . "status")) "Sent."))
+             ("sent" '(p ((class . "bar ok") (role . "status")) "Sent. What it does next shows here."))
              ("seen" '(p ((class . "bar ok") (role . "status")) "Marked as seen."))
              ("started" '(p ((class . "bar ok") (role . "status")) "Started.")))
            `(p ((class . "head")) ,(roost-phone--word task)
