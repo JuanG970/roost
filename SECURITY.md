@@ -5,7 +5,10 @@
 Please report security issues privately, with the
 [**Report a vulnerability**](https://github.com/csheaff/roost/security/advisories/new)
 button on the repository's Security tab, rather than in a public issue.
-Roost has one maintainer, so replies are best effort, but security reports
+That is the original project, where nearly all of this code comes from. For a
+problem in what this fork adds ([docs/fork.md](docs/fork.md)), such as the pages
+for a phone, write to the fork's owner through their GitHub profile and give no
+details in public. Roost has one maintainer, so replies are best effort, but security reports
 come first.
 
 ## Supported versions
@@ -63,6 +66,14 @@ worth scrutiny:
 - **What GitHub says.** Pull request titles, checks and review comments,
   and issues, come from `gh`. An issue's text becomes a task's prompt as
   written; Roost shows it in the draft before the agent gets it.
+- **A phone, and whatever else reaches its port.** With `roost-phone-mode` on,
+  Emacs answers HTTP on `127.0.0.1`. Any program on this machine, and any page
+  open in a browser here, can send it requests, and so can what you put in front
+  of it, such as `tailscale serve`. All but the app's own files need the token
+  from the pairing link, kept in a cookie no script can read, but which a browser
+  sends to every port of the same host name; posts from another site are refused; and what agents wrote is escaped, under a policy that runs no
+  script but the app's. Whoever holds the token can start agents and prompt them
+  as you. They can't answer an agent's permission prompt, merge or discard.
 - **Pane content.** An agent's terminal output reaches Emacs through
   [ghostel-tmux](https://github.com/dakra/ghostel-tmux) and the Ghostel
   terminal emulator.

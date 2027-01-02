@@ -72,8 +72,21 @@ formal:
 .PHONY: compile
 compile:
 	$(EMACS) -Q --batch -L . --eval '(setq byte-compile-error-on-warn t)' \
-	  -f batch-byte-compile roost.el roost-ghostel-tmux.el
-	@rm -f roost.elc roost-ghostel-tmux.elc
+	  -f batch-byte-compile roost.el roost-ghostel-tmux.el roost-phone.el
+	@rm -f roost.elc roost-ghostel-tmux.elc roost-phone.elc
+
+# Roost's pages for a phone: their tests, in seconds, then the pages used
+# over HTTP with a stand-in agent, real Git and tmux (test/phone/phone.py).
+# To try them in a browser here: make phone-try PHONE_FLAGS=--keep
+.PHONY: phone phone-try
+phone:
+	$(EMACS) -Q --batch -L . -L test -l test/roost-phone-test.el -f roost-test-phone-run
+	$(EMACS) -Q --batch -L . --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile roost-phone.el
+	@rm -f roost-phone.elc
+
+PHONE_FLAGS ?=
+phone-try:
+	python3 test/phone/phone.py --emacs "$(EMACS)" $(PHONE_FLAGS)
 
 # Roost's reading of the installed agents (see test/agent_contract.py): a
 # free scan of each, and with contract-live real sessions of a few turns,

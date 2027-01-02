@@ -2,6 +2,24 @@
 
 What each release changes, and what to do when upgrading. Newest first.
 
+## Unreleased, in this fork
+
+On top of the original's Unreleased changes below. [docs/fork.md](docs/fork.md)
+says where each stands.
+
+- **Roost on your phone.** `M-x roost-phone` serves your agents as pages for a
+  phone: whose turn each is, what it said, a box to answer it in, a new task, and
+  *Catch me up*, which the phone reads aloud. Off until you turn it on, and never
+  an answer to an agent's permission prompt. See [docs/phone.md](docs/phone.md).
+  With straight.el or Doom, add `"phone"` to the recipe's `:files`.
+- An Org entry can give a task its branches, agent and prompt.
+- The draft of a Claude task has a model (`C-c C-o`) and an effort (`C-c C-e`).
+- With more than one frame, the others stay still while you type in the
+  minibuffer, whose completions no longer shrink at each poll.
+- An `env` in front of an agent's command, as for another Claude account, is
+  followed in search, `V` and the setup check.
+- Roost compiles on an Emacs without a window system.
+
 ## Unreleased
 
 - Ask the task's own agent for an interactive example. **Walkthrough…**

@@ -40,7 +40,7 @@ Emacs 30 (built-in `use-package`), with Ghostel from MELPA:
   :vc (:url "https://github.com/dakra/ghostel-tmux" :rev :newest))
 
 (use-package roost
-  :vc (:url "https://github.com/csheaff/roost" :rev :newest)
+  :vc (:url "https://github.com/JuanG970/roost" :rev :newest)
   :demand t
   :bind ("C-c r" . roost-dispatch)          ; the menu, from anywhere
   ;; :custom (roost-hosts '(nil "devbox"))  ; SSH hosts too; nil is this one
@@ -68,7 +68,7 @@ straight.el:
 (use-package ghostel-tmux
   :straight (:host github :repo "dakra/ghostel-tmux"))
 (use-package roost
-  :straight (:host github :repo "csheaff/roost" :files ("roost*.el" "scripts"))
+  :straight (:host github :repo "JuanG970/roost" :files ("roost*.el" "scripts" "phone"))
   :demand t
   :bind ("C-c r" . roost-dispatch)
   ;; :custom (roost-hosts '(nil "devbox"))
@@ -80,7 +80,7 @@ Doom Emacs, in `packages.el`:
 ```elisp
 (package! ghostel)
 (package! ghostel-tmux :recipe (:host github :repo "dakra/ghostel-tmux"))
-(package! roost :recipe (:host github :repo "csheaff/roost" :files ("roost*.el" "scripts")))
+(package! roost :recipe (:host github :repo "JuanG970/roost" :files ("roost*.el" "scripts" "phone")))
 ```
 
 and in `config.el`: `(roost-watch-mode 1)`, and for SSH hosts
@@ -1905,7 +1905,10 @@ The network:
   its agent's decision notes and the names of the files it changed. It
   sends nothing else, and nothing until you ask. A model on this machine,
   such as oMLX's or Ollama's, keeps all of it here.
-- Roost listens on no socket of its own. Hooks report by running the
+- Roost listens on no socket of its own, unless you turn on
+  `roost-phone-mode`, which is off. Then Emacs answers on `127.0.0.1`, port
+  `roost-phone-port`, to a phone you paired and no other
+  ([Who can reach it](phone.md#who-can-reach-it)). Hooks report by running the
   helper, which writes the task's record. The sockets involved are tmux's
   server and, with `roost-ssh-share-connections` on, ssh's shared
   connection, kept in the local state directory, which Roost sets to
