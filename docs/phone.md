@@ -58,8 +58,8 @@ To unpair every phone, delete `roost-phone-token-file` and turn
   what you asked, the files it changed and what it offers. Write in the box to
   answer it. *Mark as seen* takes it off what waits for you.
 - **Catch me up** tells what waits for you, a few sentences each. *Listen* has
-  the phone read it aloud in its own voice, from the part you tap. Nothing is
-  sent anywhere for it. Keep the screen on: a phone stops a page's voice when it
+  the phone read it aloud, from the part you tap, in a voice kept on the phone
+  where it has one. Keep the screen on: a phone can stop a page's voice when it
   locks.
 - **New task** starts an agent in any project Roost knows, in a worktree and
   branch of its own. An offer starts the same way, from the page of the task that

@@ -124,7 +124,7 @@ Roost is watching, or a page would have it ask this machine's helper."
    (let ((html (roost-test--phone-html "/catch-up")))
      (should (string-search "data-say=\"2 agents wait for you. 1 is at work.\"" html))
      (should (string-search "data-say=\"fix parse, in ledger, has finished its turn. Fixed the parser. Tests pass.\"" html))
-     (should (string-search "data-say=\"run it, in ledger, is asking you something. Asks to run make\"" html))
+     (should (string-search "data-say=\"run it, in ledger, asks to run make.\"" html))
      (should (string-search "At work: add tags." html)))))
 
 ;;;; Answering an agent

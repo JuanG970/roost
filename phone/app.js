@@ -37,7 +37,14 @@
     const voice = window.speechSynthesis;
     let at = 0;
     let run = 0;
-    const pieces = (text) => text.match(/[^.!?…]+[.!?…]*\s*/g) || [text];
+    // Not at the point in 1.5 or app.js.
+    const pieces = (text) => text.match(/\S.*?(?:[.!?…]+(?=\s|$)|$)/g) || [];
+    // The phone's usual voice, unless that one sends the words away.
+    const mouth = (lang) => {
+      const voices = voice.getVoices();
+      const usual = voices.find((one) => one.default);
+      return !usual || usual.localService ? null : voices.find((one) => one.localService && one.lang.startsWith(lang));
+    };
     const mark = (part) => {
       for (const one of parts) one.classList.toggle('saying', one === part);
       if (part) part.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -58,6 +65,7 @@
       words.forEach((text, n) => {
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = document.documentElement.lang || 'en';
+        utterance.voice = mouth(utterance.lang) || null;
         if (n === words.length - 1) {
           const next = () => { if (mine === run) { at += 1; say(mine); } };
           utterance.onend = next;

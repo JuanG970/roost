@@ -477,7 +477,9 @@ It ends at a sentence where it can."
          (status (roost-phone--status task))
          (stands (append (alist-get 'lines (roost--field task 'standing)) nil))
          (said (pcase status
-                 ("permission" (concat "is asking you something. " (or (roost--permission-request task) "")))
+                 ("permission" (if-let* ((request (roost--permission-request task)))
+                                   (concat (downcase (substring request 0 1)) (substring request 1) ".")
+                                 "is asking you something."))
                  ("prompt" "is held at a start-up question.")
                  ((or "ready" "interrupted")
                   (concat (if (equal status "ready") "has finished its turn. " "was interrupted. ")
@@ -527,7 +529,7 @@ It ends at a sentence where it can."
                                           (p ((class . "meta")) ,(roost-phone--place task)))))
                                  waiting)
                         (li ((data-say . ,outro)) (p nil ,outro)))
-                   '(p ((class . "hint")) "The words are the agents’ own, shortened. Your phone reads them out; nothing is sent anywhere for that."))))))
+                   '(p ((class . "hint")) "The words are the agents’ own, shortened. Your phone reads them out in a voice of its own."))))))
 
 ;;;; A new task
 

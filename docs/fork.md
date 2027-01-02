@@ -10,15 +10,13 @@ in the original's changes as they land. Both are under the
 | Change | Where | Since |
 | --- | --- | --- |
 | [Roost on your phone](phone.md) | `roost-phone.el`, `phone/`, `test/phone/`, all new files | Jan 2027 |
-| An Org entry gives a task its branches, agent and prompt | `roost.el` | Dec 2026 |
-| Claude's model and effort in the new task draft | `roost.el`, `scripts/roost_remote.py` | Dec 2026 |
-| Other frames are left alone while a minibuffer is open | `roost.el` | Dec 2026 |
+| An Org entry gives a task its branches, agent and prompt | `roost.el` | Oct 2026 |
+| Claude's model and effort in the new task draft | `roost.el`, `scripts/roost_remote.py` | Oct 2026 |
+| Other frames are left alone while a minibuffer is open | `roost.el` | Nov 2026 |
 | An `env` in front of an agent's command is followed in search, `V` and the setup check | `roost.el`, `scripts/roost_remote.py` | Dec 2026 |
 | The note box opens in a window under pgtk | `roost.el` | Dec 2026 |
 | Roost compiles on an Emacs without a window system | `roost.el` | Dec 2026 |
 | Install steps, security notes and this page name the fork | `README.md`, `docs/`, `SECURITY.md` | Jan 2027 |
-
-None of these has been offered to the original yet.
 
 ## How far apart they are
 
