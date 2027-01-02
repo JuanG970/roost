@@ -306,7 +306,7 @@ and then longest waiting; what works, latest news first; and so the rest."
   "TASK as a card of the list: its state, its name and why it waits."
   (let ((why (if (roost--waiting-p task) (roost--waiting-reason task)
                (if (roost-phone--working-p task)
-                   (when-let* ((prompt (or (roost--latest-prompt task) (roost--prompt-text task))) ((stringp prompt)))
+                   (when-let* ((prompt (or (roost--latest-prompt task) (roost--prompt-text task))))
                      (concat "You asked: " (roost--one-line prompt)))
                  (roost--last-message-summary task))))
         (offers (length (roost--offers task))))
@@ -384,7 +384,7 @@ and then longest waiting; what works, latest news first; and so the rest."
          (refusal (roost-phone--send-refusal task))
          (request (roost--permission-request task))
          (standing (roost--field task 'standing))
-         (prompt (roost--field task 'lastPrompt))
+         (prompt (or (roost--latest-prompt task) (roost--prompt-text task)))
          (reply (roost--field task 'lastMessage))
          (links (roost-phone--links task)))
     (list :title (roost--field task 'name) :back (list (roost-phone--uri "/") "Agents")
@@ -430,7 +430,7 @@ and then longest waiting; what works, latest news first; and so the rest."
                                     lines))))
            (when (and (stringp reply) (not (string-blank-p reply)))
              `(section nil (h2 nil "It said") (div ((class . "prose")) ,(roost-phone--prose reply))))
-           (when (and (stringp prompt) (not (string-blank-p prompt)))
+           (when prompt
              `(details ((class . "section") (data-key . "prompt"))
                        (summary nil (h2 nil "You asked"))
                        (p ((class . "text")) ,prompt)))
