@@ -30,6 +30,10 @@ Roost is watching, or a page would have it ask this machine's helper."
                                  `((name . ,name) (live . t) (repo . "/home/user/code/ledger") (agent . "claude"))
                                  (roost-test--task (substring (secure-hash 'md5 name) 0 16) status))))
 
+(defmacro roost-test--phone-isolated (&rest body)
+  "Run BODY as `roost-test--isolated' does, with nothing sent or made before."
+  `(let (roost-phone--sent roost-phone--made) (roost-test--isolated ,@body)))
+
 (defconst roost-test--phone-nonce (make-string 32 ?a))
 
 (defun roost-test--phone-id (task) (cons "id" (roost--field task 'id)))
@@ -44,7 +48,7 @@ Roost is watching, or a page would have it ask this machine's helper."
   (should (equal (roost-phone--html (string ?a #x3FFFE9)) "a\\351")))
 
 (ert-deftest roost-phone-an-agents-words-never-become-markup ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (let* ((evil "<script>alert(1)</script> [x](javascript:alert(1)) `<img src=x>`\n\n```\n</pre><script>\n```\n| <td> |")
           (task (roost-test--phone-task evil "ready" `(lastMessage . ,evil) `(lastPrompt . ,evil)
                                         `(standing . ((at . "2026-10-03T20:00:00+00:00")
@@ -83,7 +87,7 @@ Roost is watching, or a page would have it ask this machine's helper."
 ;;;; The pages
 
 (ert-deftest roost-phone-home-says-whose-turn-it-is ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (roost-test--phone-task "add-tags" "running" '(lastPrompt . "Add tags"))
    (roost-test--phone-task "fix-parse" "ready" '(lastMessage . "# Done\n\nFixed the parser."))
    (roost-test--phone-task "run-it" "permission" '(request . "Asks to run make"))
@@ -94,12 +98,12 @@ Roost is watching, or a page would have it ask this machine's helper."
                              html)))))
 
 (ert-deftest roost-phone-home-without-tasks-says-so ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (should (string-search "No tasks yet" (roost-test--phone-html "/")))
    (should (string-search "Nothing waits for you." (roost-test--phone-html "/catch-up")))))
 
 (ert-deftest roost-phone-a-task-that-has-gone-is-said-to-be ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (let ((page (roost-test--phone "GET" "/task" '(("id" . "nope")))))
      (should (equal (plist-get page :title) "Can’t show that"))
      (should (string-search "no longer has that task" (plist-get page :html))))
@@ -107,7 +111,7 @@ Roost is watching, or a page would have it ask this machine's helper."
    (should (equal (plist-get (roost-test--phone "POST" "/task") :status) 404))))
 
 (ert-deftest roost-phone-links-start-with-the-base ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (let* ((task (roost-test--phone-task "fix-parse" "ready"))
           (roost-phone-base "/roost")
           (roost-phone-links-function
@@ -120,7 +124,7 @@ Roost is watching, or a page would have it ask this machine's helper."
      (should (string-search "href=\"/roost/new\"" (roost-test--phone-html "/"))))))
 
 (ert-deftest roost-phone-catch-up-tells-what-waits ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (roost-test--phone-task "fix-parse" "ready" '(lastMessage . "Fixed the parser. Tests pass."))
    (roost-test--phone-task "run-it" "permission" '(request . "Asks to run make"))
    (roost-test--phone-task "add-tags" "running")
@@ -133,7 +137,7 @@ Roost is watching, or a page would have it ask this machine's helper."
 ;;;; Answering an agent
 
 (ert-deftest roost-phone-an-answer-goes-once ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (let* ((task (roost-test--phone-task "fix-parse" "ready")) asked page
           (params `(,(roost-test--phone-id task) ("text" . "  Now the docs,\r\nplease ") ("once" . ,roost-test--phone-nonce))))
      (cl-letf (((symbol-function 'roost--act)
@@ -144,7 +148,7 @@ Roost is watching, or a page would have it ask this machine's helper."
        (should (string-search "done=sent" (plist-get page :location)))
        ;; Sent again, it goes no more, also once the agent has moved on; other
        ;; words from the same form do go.
-       (should (string-search "done=sent" (plist-get (roost-test--phone "POST" "/send" `(("turn" . "before") ,@params)) :location)))
+       (should (string-search "done=already" (plist-get (roost-test--phone "POST" "/send" `(("turn" . "before") ,@params)) :location)))
        (should (= (length asked) 1))
        (roost-test--phone "POST" "/send" `(("text" . "No, the tests") ,@params))
        (should-not (equal (alist-get 'sendId (cdar asked)) (alist-get 'sendId (cdadr asked))))
@@ -154,7 +158,7 @@ Roost is watching, or a page would have it ask this machine's helper."
        (should (= (length asked) 2))))))
 
 (ert-deftest roost-phone-what-you-wrote-is-kept-when-it-does-not-go ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (let* ((task (roost-test--phone-task "fix-parse" "ready" '(lastMessage . "Which parser?"))) asked
           (params `(,(roost-test--phone-id task) ("text" . "Yes, <both>") ("once" . ,roost-test--phone-nonce) ("turn" . "before"))))
      (cl-letf (((symbol-function 'roost--act)
@@ -163,16 +167,27 @@ Roost is watching, or a page would have it ask this machine's helper."
        (let* ((page (roost-test--phone "POST" "/send" params)) (html (plist-get page :html)))
          (should-not asked)
          (should (equal (plist-get page :title) "Not sent"))
-         (should (string-search "and says: “Which parser?”" html))
+         (should (string-search "it says “Which parser?”" html))
          (should (string-search "\nYes, &lt;both&gt;</textarea>" html))
          (should (string-search (format "name=\"turn\" value=\"%s\"" (roost--field task 'updatedAt)) html)))
        (roost-test--phone "POST" "/send" `(("turn" . ,(roost--field task 'updatedAt)) ,@params))
        (should (= (length asked) 1)))
+     (setq params `(("text" . "Yes, <all>") ,@params))
+     ;; Not sent for another reason, you have not read what it said since: the
+     ;; form still answers the old turn.
+     (cl-letf (((symbol-function 'roost-phone--send-refusal) (lambda (_) "Its host can’t be reached.")))
+       (should (string-search "name=\"turn\" value=\"before\"" (plist-get (roost-test--phone "POST" "/send" params) :html))))
+     ;; Written while it worked, for an agent that now waits.
+     (should (string-search "gone on" (plist-get (roost-test--phone "POST" "/send" `(("turn" . "working") ,@params)) :html)))
+     (let ((busy (roost-test--phone-task "add-tags" "running")) sent)
+       (cl-letf (((symbol-function 'roost--act) (lambda (&rest _) (setq sent t))))
+         (roost-test--phone "POST" "/send" `(,(roost-test--phone-id busy) ("turn" . "working") ("text" . "Tests too") ("once" . ,roost-test--phone-nonce)))
+         (should sent)))
      (should (string-search "\nFix it</textarea>"
                             (plist-get (roost-test--phone "POST" "/new" '(("prompt" . "Fix it") ("project" . "/etc"))) :html))))))
 
 (ert-deftest roost-phone-an-answer-that-comes-late-leads-into-your-app ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (let ((task (roost-test--phone-task "fix-parse" "ready")) late page)
      (cl-letf (((symbol-function 'roost--act) (lambda (_task _action _parameters done _failed &rest _) (setq late done))))
        (let ((roost-phone-base "/agents"))
@@ -182,7 +197,7 @@ Roost is watching, or a page would have it ask this machine's helper."
      (should (string-prefix-p "/agents/task?id=" (plist-get page :location))))))
 
 (ert-deftest roost-phone-never-answers-an-agents-prompt ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (cl-letf (((symbol-function 'roost--act) (lambda (&rest _) (ert-fail "Something was sent"))))
      (pcase-dolist (`(,status . ,says) '(("permission" . "asking you something") ("starting" . "still starting")
                                          ("stopped" . "running")))
@@ -195,7 +210,7 @@ Roost is watching, or a page would have it ask this machine's helper."
          (should (string-search says (plist-get answer :html))))))))
 
 (ert-deftest roost-phone-says-why-an-answer-did-not-go ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (let ((task (roost-test--phone-task "fix-parse" "ready")))
      (cl-letf (((symbol-function 'roost--act)
                 (lambda (_task _action _parameters _done failed &rest _) (funcall failed "No route to <host>"))))
@@ -205,7 +220,7 @@ Roost is watching, or a page would have it ask this machine's helper."
          (should (string-search "No route to &lt;host&gt;" (plist-get page :html))))))))
 
 (ert-deftest roost-phone-a-question-of-emacs-is-an-error-not-a-wait ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (let ((task (roost-test--phone-task "fix-parse" "ready")))
      (cl-letf (((symbol-function 'roost--act) (lambda (&rest _) (read-from-minibuffer "Really? "))))
        (should (string-search "Do this once from Emacs"
@@ -214,7 +229,7 @@ Roost is watching, or a page would have it ask this machine's helper."
                                          :html)))))))
 
 (ert-deftest roost-phone-seen-is-what-the-page-showed ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (let ((task (roost-test--phone-task "fix-parse" "ready")))
      (cl-letf (((symbol-function 'roost--redraw) #'ignore))
        (should (roost--waiting-p task))
@@ -243,7 +258,7 @@ Roost is watching, or a page would have it ask this machine's helper."
        (delete-directory project t))))
 
 (ert-deftest roost-phone-starts-a-task ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (roost-test--phone-creating made
      (let* ((roost-agent-commands '(("claude" "claude") ("pi" "pi")))
             (params `(("project" . ,shown) ("agent" . "Pi") ("prompt" . "Fix the parser\n\nIt drops tabs.")
@@ -258,7 +273,7 @@ Roost is watching, or a page would have it ask this machine's helper."
        (should (= (length made) 1))))))
 
 (ert-deftest roost-phone-starts-claude-as-you-set-it ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (roost-test--phone-creating made
      (let ((roost-phone-agents (lambda () '(("Claude, home" "claude" "env" "CLAUDE_CONFIG_DIR=/h" "claude")
                                             ("Claude, work" "claude" "claude")))))
@@ -275,7 +290,7 @@ Roost is watching, or a page would have it ask this machine's helper."
          (should (= (length made) 1)))))))
 
 (ert-deftest roost-phone-starts-what-an-agent-offered ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (roost-test--phone-creating made
      (let* ((task (roost-test--phone-task "fix-parse" "ready" (cons 'repo (directory-file-name project))
                                           '(integrationBranch . "next")
@@ -289,9 +304,15 @@ Roost is watching, or a page would have it ask this machine's helper."
        (should (equal (nth 2 (car made)) "refs/heads/next"))
        (should (equal (cdr (nth 6 (car made))) `((parent . ,(roost--field task 'id)) (offer . "o1"))))
        (should-not roost--offers-being-created)
+       ;; The same form again leads to the task it made, though the offer has gone.
+       (setf (alist-get 'offers task) nil)
+       (roost--cache-task nil task)
+       (should (string-search "id=new1" (plist-get (roost-test--phone "POST" "/new" `(,@from ("project" . ,shown) ("agent" . "Claude") ("prompt" . "Add a license")
+                                                                                      ("once" . ,roost-test--phone-nonce))) :location)))
+       (should (= (length made) 1))
        ;; One that has gone starts nothing.
        (should (string-search "no longer waits"
-                              (plist-get (roost-test--phone "POST" "/new" `(("from" . ,(roost--field task 'id)) ("offer" . "o2"))) :html)))))))
+                              (plist-get (roost-test--phone "POST" "/new" `(("from" . ,(roost--field task 'id)) ("offer" . "o2") ("prompt" . "x") ("once" . ,roost-test--phone-nonce))) :html)))))))
 
 ;;;; The server
 
@@ -320,7 +341,7 @@ Roost is watching, or a page would have it ask this machine's helper."
     (decode-coding-string answer 'utf-8-unix)))
 
 (ert-deftest roost-phone-answers-only-a-paired-phone ()
-  (roost-test--isolated
+  (roost-test--phone-isolated
    (let* ((scratch (make-temp-file "roost-phone" t))
           (roost-phone-token-file (expand-file-name "kept/token" scratch))
           (roost-phone-port t) (roost-phone-mode nil) (roost-phone--server nil) (roost-phone--token nil)

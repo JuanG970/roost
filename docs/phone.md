@@ -76,7 +76,8 @@ To unpair every phone, delete `roost-phone-token-file` and turn
   connection dropped, sends nothing new. What did not go comes back with your
   words still in the box.
 - **Answer what you have not read.** If the agent went on after you opened its
-  page, you see what it says now, and choose whether your answer still goes.
+  page, you see what it says now, and choose whether your answer still goes. It
+  goes by what Emacs last heard, which can be some seconds old.
 - **Load anything from elsewhere.** The pages hold no outside script, font or
   picture, and a page may run only the app's own script.
 

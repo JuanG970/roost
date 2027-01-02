@@ -309,8 +309,8 @@ and then longest waiting; what works, latest news first; and so the rest."
   (substring (secure-hash 'sha256 (encode-coding-string (format "%S" parts) 'utf-8)) 0 32))
 
 (defun roost-phone--turn (task)
-  "Which turn of TASK's agent you answer, or nil while it works on one."
-  (unless (roost-phone--working-p task) (roost--field task 'updatedAt)))
+  "Which turn of TASK's agent you would answer now."
+  (if (roost-phone--working-p task) "working" (roost--field task 'updatedAt)))
 
 (defun roost-phone--card (task)
   "TASK as a card of the list: its state, its name and why it waits."
@@ -403,6 +403,7 @@ and then longest waiting; what works, latest news first; and so the rest."
           (list
            (pcase (cdr (assoc "done" params))
              ("sent" '(p ((class . "bar ok") (role . "status")) "Sent. What it does next shows here."))
+             ("already" '(p ((class . "bar") (role . "status")) "That had gone already, so it was not sent twice."))
              ("seen" '(p ((class . "bar ok") (role . "status")) "Marked as seen."))
              ("started" '(p ((class . "bar ok") (role . "status")) "Started.")))
            `(p ((class . "head")) ,(roost-phone--word task)
@@ -643,6 +644,9 @@ It must match PATTERN whole."
           (t text))))
 
 (defvar roost-phone--sent nil "The IDs of the latest answers that reached their agents.")
+(defvar roost-phone--made nil "The latest tasks made, each (CREATE-ID ID . HOST).")
+
+(define-error 'roost-phone-gone-on "It has gone on since you opened its page" 'user-error)
 
 (defun roost-phone--send (params done failed)
   "Send the text of PARAMS to their task, then call DONE with a page, or FAILED."
@@ -652,18 +656,21 @@ It must match PATTERN whole."
          ;; The words are part of it, so that edited ones are not taken for
          ;; those sent before.
          (once (roost-phone--digest (roost-phone--param params "once" "[0-9a-f]\\{32\\}") text))
-         (finish (lambda (&rest _)
-                   (push once roost-phone--sent)
-                   (setq roost-phone--sent (seq-take roost-phone--sent 50))
-                   (funcall done "/task" (cons "id" (roost--field task 'id)) (cons "host" (roost--field task 'host))
-                            (cons "done" "sent")))))
+         (show (lambda (what)
+                 (funcall done "/task" (cons "id" (roost--field task 'id)) (cons "host" (roost--field task 'host))
+                          (cons "done" what)))))
     (if (member once roost-phone--sent)
-        (funcall finish)
+        (funcall show "already")
       (when-let* ((refusal (roost-phone--send-refusal task))) (user-error "%s" refusal))
-      (unless (or (null turn) (string-empty-p turn) (equal turn (roost--field task 'updatedAt)))
-        (user-error "It has gone on since you opened its page%s"
-                    (if-let* ((said (roost--last-message-summary task))) (format ", and says: “%s”" said) "")))
-      (roost--send-text task text finish failed nil once))))
+      (unless (or (null turn) (string-empty-p turn) (equal turn (roost-phone--turn task)))
+        (signal 'roost-phone-gone-on
+                (when-let* ((said (roost--last-message-summary task))) (list (format "it says “%s”" said)))))
+      (roost--send-text task text
+                        (lambda (&rest _)
+                          (push once roost-phone--sent)
+                          (setq roost-phone--sent (seq-take roost-phone--sent 50))
+                          (funcall show "sent"))
+                        failed nil once))))
 
 (defun roost-phone--seen (params done _failed)
   "Record that you have seen the task of PARAMS, then call DONE with a page.
@@ -677,9 +684,24 @@ Only as it was when the page was made: news since stays news."
 
 (defun roost-phone--create (params done failed)
   "Start the task PARAMS ask for, then call DONE with its page, or FAILED."
+  (let* ((prompt (roost-phone--words-from params "prompt"))
+         (once (roost-phone--digest (roost-phone--param params "once" "[0-9a-f]\\{32\\}") prompt
+                                    (cdr (assoc "project" params)) (cdr (assoc "agent" params))))
+         (made (cdr (assoc once roost-phone--made)))
+         (show (lambda (id host)
+                 (funcall done "/task" (cons "id" id) (cons "host" host) (cons "done" "started")))))
+    (if made (funcall show (car made) (cdr made))
+      (roost-phone--start params prompt once
+                          (lambda (id host)
+                            (push (cons once (cons id host)) roost-phone--made)
+                            (setq roost-phone--made (seq-take roost-phone--made 50))
+                            (funcall show id host))
+                          failed))))
+
+(defun roost-phone--start (params prompt once done failed)
+  "Start the task PARAMS ask for with PROMPT, its host knowing it by ONCE.
+Then call DONE with its ID and host, or FAILED."
   (let* ((offered (roost-phone--offered params))
-         (prompt (roost-phone--words-from params "prompt"))
-         (once (roost-phone--param params "once" "[0-9a-f]\\{32\\}"))
          (project (cdr (assoc "project" params)))
          (choice (assoc (cdr (assoc "agent" params)) (roost-phone--agents)))
          (host nil))
@@ -712,13 +734,11 @@ Only as it was when the page was made: news since stays news."
            base prompt agent
            (lambda (task &rest _)
              (when creating (roost--refresh-host (roost--field (car offered) 'host) nil (list (cadr (car creating)))))
-             (funcall finish (lambda (id)
-                               (funcall done "/task" (cons "id" id) (cons "host" host) (cons "done" "started")))
-                      (roost--field task 'id))
+             (funcall finish (lambda (id) (funcall done id host)) (roost--field task 'id))
              ;; And do not open it: nobody is at this Emacs.
              t)
            (lambda (error) (funcall finish failed error))
-           `((createId . ,(roost-phone--digest once project prompt))
+           `((createId . ,once)
              ,@(when offered `((parent . ,(roost--field (car offered) 'id))
                                (offer . ,(alist-get 'id (cdr offered)))))))
         (error (roost--offer-created-done creating)
@@ -731,15 +751,17 @@ Only as it was when the page was made: news since stays news."
   (list :status status :title title :back (list (roost-phone--uri "/") "Agents")
         :html `(p ((class . "lead")) ,text)))
 
-(defun roost-phone--again (path params)
-  "What you wrote in PARAMS for PATH, in a form that sends it again, or nil."
+(defun roost-phone--again (path params &optional read)
+  "What you wrote in PARAMS for PATH, in a form that sends it again, or nil.
+READ says that the page has what the agent said since, so that your
+words may answer that."
   (when-let* ((name (cdr (assoc path '(("/send" . "text") ("/new" . "prompt")))))
               (text (cdr (assoc name params)))
               ((not (string-blank-p text))))
     `(form ((class . "answer") (method . "post") (action . ,(roost-phone--uri path)))
            ,(roost-phone--hidden
              (mapcar (lambda (name)
-                       (cons name (if (equal name "turn")
+                       (cons name (if (and read (equal name "turn"))
                                       (ignore-errors (roost-phone--turn (roost-phone--find params)))
                                     (cdr (assoc name params)))))
                      '("id" "host" "once" "turn" "project" "agent" "from" "offer")))
@@ -765,10 +787,10 @@ and, unless it is 200, :status.  Who may ask is for the caller to have
 checked.  RESPOND may be called before this returns, or later, once a
 task's host has answered."
   (let* ((base roost-phone-base) (links roost-phone-links-function)
-         (sorry (lambda (title text)
+         (sorry (lambda (title text &optional read)
                   (let ((page (roost-phone--sorry title text 200)))
                     (plist-put page :html (list (plist-get page :html)
-                                                (when (equal method "POST") (roost-phone--again path params)))))))
+                                                (when (equal method "POST") (roost-phone--again path params read)))))))
          (inhibit-interaction t)
          (answer (lambda (page)
                    (let ((roost-phone-base base) (roost-phone-links-function links))
@@ -805,7 +827,8 @@ task's host has answered."
       (error (funcall answer (funcall sorry (pcase path
                                               ((guard (not (equal method "POST"))) "Can’t show that")
                                               ("/send" "Not sent") ("/new" "Not started") (_ "Not done"))
-                                      (roost-phone--error-text err)))))))
+                                      (roost-phone--error-text err)
+                                      (eq (car err) 'roost-phone-gone-on)))))))
 
 ;;;; The server
 
