@@ -14,9 +14,11 @@ in the original's changes as they land. Both are under the
 | Claude's model and effort in the new task draft | `roost.el`, `scripts/roost_remote.py` | Oct 2026 |
 | Other frames are left alone while a minibuffer is open | `roost.el` | Nov 2026 |
 | An `env` in front of an agent's command is followed in search, `V` and the setup check | `roost.el`, `scripts/roost_remote.py` | Dec 2026 |
-| The note box opens in a window under pgtk | `roost.el` | Dec 2026 |
 | Roost compiles on an Emacs without a window system | `roost.el` | Dec 2026 |
 | Install steps, security notes and this page name the fork | `README.md`, `docs/`, `SECURITY.md` | Jan 2027 |
+
+The original has already taken one from here: the note box opens in a window under
+pgtk, where it keeps the keyboard.
 
 ## How far apart they are
 

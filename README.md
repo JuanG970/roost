@@ -33,9 +33,8 @@ you. Answer in the agent’s own terminal and review the changes in Magit.
 - **More from Org.** An Org entry can give a task its branches, agent and prompt.
 - **Two accounts of one agent.** An `env` in front of an agent's command is
   followed in search, the conversation view and the setup check.
-- **Fixes:** the note box keeps the keyboard on Wayland (pgtk), other frames stay
-  still while you type in the minibuffer, and Roost compiles on an Emacs without
-  a window system.
+- **Fixes:** other frames stay still while you type in the minibuffer, and Roost
+  compiles on an Emacs without a window system.
 
 [How far the fork is from the original](docs/fork.md) lists every change, and how
 the two are kept together. For Roost without these, use the original.

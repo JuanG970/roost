@@ -18,7 +18,6 @@ says where each stands.
   minibuffer, whose completions no longer shrink at each poll.
 - An `env` in front of an agent's command, as for another Claude account, is
   followed in search, `V` and the setup check.
-- On a pgtk Emacs the note box opens in a window, where it keeps the keyboard.
 - Roost compiles on an Emacs without a window system.
 
 ## Unreleased
