@@ -68,7 +68,7 @@ for (const { name, path, scheme = 'dark', run, wait = 250, whole = false } of st
   const wrong = await evaluate(`(() => {
     const wrong = [];
     if (document.documentElement.scrollWidth > innerWidth) wrong.push('wider than the phone: ' + document.documentElement.scrollWidth);
-    for (const one of document.querySelectorAll('a.btn, button, summary, a.back, select, a.row')) {
+    for (const one of document.querySelectorAll('a.btn, button, summary, a.back, select, a.agent')) {
       const box = one.getBoundingClientRect();
       if (box.width && box.height < 43.5) wrong.push('hard to press, ' + Math.round(box.height) + ' high: ' + one.textContent.trim().slice(0, 40));
     }

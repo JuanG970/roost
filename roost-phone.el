@@ -83,6 +83,13 @@ also be a function that gives such a list.  Nil means the agents of
 For a server of your own that knows where an agent's session opens on
 the phone.  Only https addresses are used.")
 
+(defvar roost-phone-refusal-function nil
+  "Function that says why a new task can't start, or nil when it can.
+Called with its project, a directory, and its agent, as an entry of
+`roost-phone-agents'.  For what you know would stop the agent at a
+question with nobody there to answer, such as a folder it does not
+trust.")
+
 (defconst roost-phone--prompt-limit 20000 "The most characters a prompt from the phone may have.")
 
 ;;;; HTML
@@ -303,7 +310,7 @@ and then longest waiting; what works, latest news first; and so the rest."
                      (concat "You asked: " (roost--one-line prompt)))
                  (roost--last-message-summary task))))
         (offers (length (roost--offers task))))
-    `(a ((class . "row card") (href . ,(roost-phone--task-uri task)))
+    `(a ((class . "agent") (href . ,(roost-phone--task-uri task)))
         (span ((class . "head")) ,(roost-phone--word task)
               (span ((class . "meta")) ,(roost-phone--ago (roost--field task 'updatedAt))))
         (span ((class . "title")) ,(roost--field task 'name))
@@ -362,7 +369,7 @@ and then longest waiting; what works, latest news first; and so the rest."
     `(section nil (h2 nil "It offers")
               (div ((class . "list"))
                    ,(mapcar (lambda (offer)
-                              `(a ((class . "row card")
+                              `(a ((class . "agent")
                                    (href . ,(roost-phone--uri "/new" (cons "from" (roost--field task 'id))
                                                               (cons "host" (roost--field task 'host))
                                                               (cons "offer" (alist-get 'id offer)))))
@@ -658,6 +665,8 @@ Only as it was when the page was made: news since stays news."
                      (funcall function value)))
            (roost-agent-commands (cons (cdr choice) roost-agent-commands)))
       (setq host (roost--directory-host directory))
+      (when-let* ((why (and roost-phone-refusal-function (funcall roost-phone-refusal-function directory choice))))
+        (user-error "%s" why))
       (when (and creating (member creating roost--offers-being-created))
         (user-error "A task is being made from that offer already"))
       (when creating (push creating roost--offers-being-created))

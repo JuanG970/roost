@@ -226,7 +226,14 @@
        (should (string-search "value=\"Claude, home\" checked" (roost-test--phone-html "/new")))
        (roost-test--phone "POST" "/new" `(("project" . ,shown) ("agent" . "Claude, home") ("prompt" . "Fix the parser")
                                           ("once" . ,roost-test--phone-nonce)))
-       (should (equal (nth 5 (car made)) '("env" "CLAUDE_CONFIG_DIR=/h" "claude")))))))
+       (should (equal (nth 5 (car made)) '("env" "CLAUDE_CONFIG_DIR=/h" "claude")))
+       ;; Not where you know it would only stop at a question.
+       (let* ((roost-phone-refusal-function
+               (lambda (directory choice) (format "%s is not trusted in %s" (car choice) (file-name-nondirectory (directory-file-name directory)))))
+              (page (roost-test--phone "POST" "/new" `(("project" . ,shown) ("agent" . "Claude, work") ("prompt" . "Fix it")
+                                                       ("once" . ,roost-test--phone-nonce)))))
+         (should (string-search "Claude, work is not trusted in" (plist-get page :html)))
+         (should (= (length made) 1)))))))
 
 (ert-deftest roost-phone-starts-what-an-agent-offered ()
   (roost-test--isolated
@@ -271,7 +278,7 @@
     (process-send-string client (concat (string-join lines "\r\n") "\r\n\r\n"))
     (with-timeout (10 (ert-fail "No answer"))
       (while (not over) (accept-process-output nil 0.05)))
-    (decode-coding-string answer 'utf-8)))
+    (decode-coding-string answer 'utf-8-unix)))
 
 (ert-deftest roost-phone-answers-only-a-paired-phone ()
   (roost-test--isolated
